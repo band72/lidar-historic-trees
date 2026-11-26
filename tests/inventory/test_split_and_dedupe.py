@@ -80,3 +80,12 @@ def test_dedupe_keeps_touching_neighbours():
     # two 40 cm stems 45 cm apart (centres outside each other's circle) are both real
     recs = [_rec(1, 0.0, 0.40, 500), _rec(2, 0.45, 0.40, 400)]
     assert len(inv.dedupe_stems(recs)) == 2
+
+
+def test_dedupe_merges_offset_visible_width_halves():
+    # visible-width fits have centers offset from the true stem center; allow 1.5x radius
+    r1 = _rec(1, 0.0, 0.40, 500)
+    r2 = _rec(2, 0.25, 0.30, 200)
+    r2.dbh_method = "visible width (lower bound)"
+    kept = inv.dedupe_stems([r1, r2])
+    assert [r.tree_id for r in kept] == [1]

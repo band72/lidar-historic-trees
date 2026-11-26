@@ -152,6 +152,9 @@ class FitParams:
     #: warn when the ground under a stem is more than this (m) above or below the median of the
     #: ground within 3 m of it: breast height is then measured from the wrong level. 0 = off.
     ground_check_tolerance: float = 0.5
+    #: when true, re-fit stems whose ground_offset exceeds ground_check_tolerance using the
+    #: local 3 m L1 ground plane instead of the biased single-point IDW elevation
+    correct_ground_offset: bool = False
     pole_action: str = "flag"
     pole_min_top: float = 4.0
     short_action: str = "flag"

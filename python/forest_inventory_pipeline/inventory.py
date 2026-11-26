@@ -668,6 +668,23 @@ def split_multi_stem(
         comps = [
             c for c in np.unique(labels) if c >= 0 and np.sum(labels == c) >= fit.min_band_points
         ]
+        # require vertical continuity outside the breast-height band so isolated branch blobs
+        # at breast height do not trigger spurious extra stems
+        non_band = pts[~in_band]
+        if len(non_band) >= 10 and len(comps) > 1:
+            r_vert = max(0.35, 2.0 * fit.stem_gap)
+            comps = [
+                c
+                for c in comps
+                if np.sum(
+                    np.hypot(
+                        non_band[:, 0] - np.median(band[labels == c, 0]),
+                        non_band[:, 1] - np.median(band[labels == c, 1]),
+                    )
+                    <= r_vert
+                )
+                >= 5
+            ]
         if len(comps) <= 1:
             out[tid] = pts
             continue
@@ -906,11 +923,30 @@ def fit_trees(
             rec.extra["ground_offset_m"] = round(off, 2) if np.isfinite(off) else ""
             tol = fit.ground_check_tolerance
             if tol > 0 and np.isfinite(off) and abs(off) > tol:
-                sf.warnings.append(
-                    f"ground under this stem is {abs(off):.1f} m {'below' if off < 0 else 'above'} "
-                    "the ground around it (within 3 m): breast height, and so the DBH, may be "
-                    "taken at the wrong level"
-                )
+                if fit.correct_ground_offset:
+                    shifted = pts.copy()
+                    shifted[:, 2] += off  # shift from biased gz to local 3 m L1 plane (gz - off)
+                    try:
+                        sf_corr = fit_stem(shifted, fit, seed_offset=tid)
+                        sf = sf_corr
+                        rec.ground_z = gz - off
+                        rec.bh_elevation = rec.ground_z + fit.breast_height
+                        rec.x, rec.y = sf.center_x, sf.center_y
+                        sf.notes.append(
+                            f"ground corrected by {-off:+.2f} m to local 3 m plane"
+                        )
+                    except FitError:
+                        sf.warnings.append(
+                            f"ground under this stem is {abs(off):.1f} m {'below' if off < 0 else 'above'} "
+                            "the ground around it (within 3 m): breast height, and so the DBH, may be "
+                            "taken at the wrong level"
+                        )
+                else:
+                    sf.warnings.append(
+                        f"ground under this stem is {abs(off):.1f} m {'below' if off < 0 else 'above'} "
+                        "the ground around it (within 3 m): breast height, and so the DBH, may be "
+                        "taken at the wrong level"
+                    )
         if sf is None and parents.get(tid, tid) != tid:
             # an extra stem split off a cluster that does not fit is a branch/clutter fragment
             logger.debug(f"split stem {tid} (cluster {parents[tid]}) dropped: {reason}")
@@ -981,15 +1017,17 @@ def dedupe_stems(records: list[TreeRecord]) -> list[TreeRecord]:
     xy = np.array([[r.x, r.y] for r in fitted])
     radius = np.array([r.dbh / 2 for r in fitted])
     support = np.array([r.n_band_points * r.inlier_ratio for r in fitted])
+    is_vw = np.array([(r.dbh_method or "").startswith("visible width") for r in fitted])
     tree = KDTree(xy)
     drop: set[int] = set()
     for i in np.argsort(-support):
         if fitted[i].tree_id in drop:
             continue
-        for j in tree.query_ball_point(xy[i], r=float(radius.max())):
+        for j in tree.query_ball_point(xy[i], r=float(1.5 * radius.max())):
             if j == i or fitted[j].tree_id in drop or support[j] > support[i]:
                 continue
-            if np.linalg.norm(xy[i] - xy[j]) < max(radius[i], radius[j]):
+            scale = 1.5 if (is_vw[i] or is_vw[j]) else 1.0
+            if np.linalg.norm(xy[i] - xy[j]) < scale * max(radius[i], radius[j]):
                 drop.add(fitted[j].tree_id)
                 logger.debug(
                     f"tree {fitted[j].tree_id} duplicates tree {fitted[i].tree_id} (overlapping stems); dropped"
@@ -1139,7 +1177,9 @@ def software_version() -> str:
 
         return version("forest_inventory_pipeline")
     except Exception:
-        return "unknown"
+        from . import __version__
+
+        return __version__
 
 
 def _write_metadata(

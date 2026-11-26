@@ -31,6 +31,19 @@ def test_ground_far_from_its_surroundings_is_flagged():
     assert r.extra["ground_offset_m"] < -1.0
 
 
+def test_correct_ground_offset_re_fits_to_local_plane():
+    r = inv.fit_trees({1: _stem()}, _ground(pit=True), FitParams(correct_ground_offset=True))[0]
+    assert r.fitted and abs(r.ground_z) < 0.1
+    assert "ground corrected" in r.message
+
+
+def test_package_version_is_defined():
+    import forest_inventory_pipeline as fip_pkg
+
+    assert fip_pkg.__version__ == "0.1.14"
+    assert inv.software_version() != "unknown"
+
+
 def test_normal_ground_is_not_flagged_and_the_check_can_be_switched_off():
     r = inv.fit_trees({1: _stem()}, _ground(), FitParams())[0]
     assert "ground under" not in r.message and abs(r.extra["ground_offset_m"]) < 0.1
