@@ -208,6 +208,110 @@ def run_segmentation(
     )
 
 
+def run_tiled_canopy_screen(
+    inputs, gp: inv.GroundParams, sp: inv.SegmentParams, progress,
+    *, units: str = "auto", tile_size: float = 200.0, overlap: float = 20.0,
+    reader_options: dict | None = None,
+) -> dict:
+    """Screen LAS/LAZ inputs in overlapping tiles and merge candidates by core ownership.
+
+    LAS tiles are cropped while reading, so large airborne files never have to be loaded
+    as one in-memory point array. Each canopy candidate is emitted by the tile whose core
+    contains its XY median; the surrounding overlap supplies context at tile boundaries.
+    """
+    from forest_inventory_pipeline import tiling
+    from forest_inventory_pipeline.errors import InputDataError
+
+    t0 = time.perf_counter()
+    probe = tiling.cloud_extent(inputs, units)
+    if probe is None:
+        raise InputDataError("automatic canopy tiling requires LAS/LAZ input files")
+    extent, source_units = probe
+    tiles = tiling.plan_tiles(extent, tile_size, overlap)
+    boxes = tiling._file_boxes(inputs, source_units)
+    meta = tiling.input_metadata(inputs) or {}
+    candidates: list[tuple[str, np.ndarray]] = []
+    total_points = 0
+    skipped = 0
+    classified = False
+    logger.info(
+        f"airborne canopy auto-tiling: {len(tiles)} tiles, {tile_size:g} m cores, "
+        f"{overlap:g} m overlap"
+    )
+    for index, tile in enumerate(tiles, start=1):
+        progress.progress((index - 1) / len(tiles), f"reading canopy tile {index}/{len(tiles)}…")
+        files = [p for p, box in boxes if tiling._overlaps(box, tile.buffered)]
+        if not files:
+            skipped += 1
+            continue
+        try:
+            cloud = inv.load_cloud(
+                files, units=units, crop=tiling.crop_box(tile, source_units),
+                **(reader_options or {}),
+            )
+        except (InputDataError, inv.StageError) as exc:
+            if tiling._empty_tile(exc):
+                skipped += 1
+                continue
+            raise
+        total_points += len(cloud.xyz)
+        classified |= cloud.classification is not None
+
+        class TileProgress:
+            def progress(self, fraction, text):
+                overall = (index - 1 + float(fraction)) / len(tiles)
+                progress.progress(overall, f"tile {index}/{len(tiles)}: {text}")
+
+        tile_seg = run_segmentation(cloud, gp, sp, TileProgress(), mode="airborne_screen")
+        # The tile buffer gives edge crowns context. Assign each candidate to one tile by
+        # its canopy-point median, avoiding duplicate results from neighbouring buffers.
+        x0, y0, x1, y1 = tile.core
+        for points in tile_seg["trees"].values():
+            x, y = np.median(points[:, :2], axis=0)
+            owns_x = (tile.col == 0 or x >= x0) and (tile.last_col or x < x1)
+            owns_y = (tile.row == 0 or y >= y0) and (tile.last_row or y < y1)
+            if owns_x and owns_y:
+                candidates.append((tile.name, points))
+        logger.info(
+            f"canopy tile {tile.name}: {len(cloud.xyz):,} points, "
+            f"{len(tile_seg['trees'])} local candidates, {len(candidates)} core-owned candidates"
+        )
+    # A crown close to a tile edge can have slightly different medians in adjacent
+    # buffered runs. Merge only cross-tile candidates whose centers nearly coincide;
+    # keep same-tile close candidates separate so dense stands are not collapsed.
+    trees: dict[int, np.ndarray] = {}
+    if candidates:
+        from scipy.spatial import cKDTree
+
+        centers = np.asarray([np.median(points[:, :2], axis=0) for _, points in candidates])
+        center_tree = cKDTree(centers)
+        selected: list[int] = []
+        selected_set: set[int] = set()
+        for i in sorted(range(len(candidates)), key=lambda q: -len(candidates[q][1])):
+            duplicate = any(
+                j in selected_set and candidates[i][0] != candidates[j][0]
+                for j in center_tree.query_ball_point(centers[i], 1.5)
+            )
+            if not duplicate:
+                selected.append(i)
+                selected_set.add(i)
+        trees = {
+            new_id: candidates[index][1]
+            for new_id, index in enumerate(sorted(selected), start=1)
+        }
+    if not trees:
+        raise InputDataError("no canopy candidates were found in any tile")
+    progress.progress(1.0, f"merged {len(trees)} canopy candidates from {len(tiles)} tiles")
+    return dict(
+        run_id=hashlib.sha1(f"{time.time()}{total_points}".encode()).hexdigest()[:10],
+        trees=trees, ground=None, overhead=None, seconds=time.perf_counter() - t0,
+        gp=gp, sp=sp, extent=np.array([extent[2]-extent[0], extent[3]-extent[1], 0.0]),
+        units=source_units, crs=meta.get("crs"), crs_wkt=meta.get("crs_wkt"),
+        sources=meta.get("sources", [str(inputs)]), classified=classified,
+        n_points=total_points, tile_count=len(tiles), skipped_tiles=skipped,
+    )
+
+
 @st.cache_resource(show_spinner=False, max_entries=16)
 def fit_all(run_id: str, fit_dict: dict, _seg: dict):
     """Cached on (segmentation run, fit parameters); results are shared, not copied, so
@@ -394,20 +498,24 @@ def sidebar_segmentation():
                 }[v],
             )
         with st.expander("Segmentation (quickshift++)", expanded=True):
+            air = mode == "airborne_screen"
             k = st.slider(
                 "Neighbours k",
                 10,
                 400,
                 step=10,
-                key="s_k",
-                help="Larger merges nearby stems; smaller splits them.",
+                value=50 if air else 150,
+                key="s_k_air" if air else "s_k",
+                help="Smaller k usually separates close canopy candidates more; larger k is "
+                "less sensitive and may combine neighbouring crowns.",
             )
             beta = st.slider(
                 "Density β",
                 0.05,
                 0.95,
                 step=0.05,
-                key="s_beta",
+                value=0.35 if air else 0.5,
+                key="s_beta_air" if air else "s_beta",
                 help="Higher → fewer, larger clusters.",
             )
             voxel = st.slider(
@@ -415,19 +523,40 @@ def sidebar_segmentation():
                 0.02,
                 0.5,
                 step=0.01,
-                key="s_voxel",
+                value=0.5 if air else 0.15,
+                key="s_voxel_air" if air else "s_voxel",
                 help="Downsampling for clustering only; fitting uses full resolution.",
             )
             if mode == "airborne_screen":
                 zr = st.slider(
-                    "Canopy height range (m)", 0.0, 60.0, (2.0, 30.0), 0.5,
+                    "Canopy height range (m)", 0.0, 60.0, (5.0, 30.0), 0.5,
                     key="s_canopy_zr",
                     help="Height above ground used to segment canopy candidates. Adjust for the "
                     "canopy height in this site.",
                 )
             else:
                 zr = st.slider("Height slice (m)", 0.0, 15.0, step=0.1, key="s_zr")
-            min_pts = st.slider("Min points per tree", 10, 2000, step=10, key="s_minpts")
+            min_pts = st.slider(
+                "Min points per tree", 10, 2000, step=10, value=50,
+                key="s_minpts_air" if air else "s_minpts",
+            )
+        if mode == "airborne_screen":
+            with st.expander("Large airborne LAS/LAZ files", expanded=True):
+                auto_tile = st.checkbox(
+                    "Automatically crop into tiles and merge candidates",
+                    value=True,
+                    key="s_air_auto_tile",
+                    help="Reads LAS/LAZ in overlapping crops, screens each crop, then combines "
+                    "candidates without loading the full cloud into memory. Used when no manual crop is set.",
+                )
+                tile_size = st.slider("Tile core size (m)", 50, 500, 200, 25, key="s_air_tile_size")
+                overlap_max = max(10, min(80, tile_size // 2 - 5))
+                tile_overlap = st.slider(
+                    "Tile overlap (m)", 10, overlap_max,
+                    min(20, overlap_max), 5, key="s_air_tile_overlap",
+                )
+        else:
+            auto_tile, tile_size, tile_overlap = False, 200, 20
         go_btn = st.form_submit_button("Run tree extraction", type="primary", width="stretch")
     gp = inv.GroundParams(
         cloth_resolution=cloth,
@@ -439,7 +568,7 @@ def sidebar_segmentation():
     sp = inv.SegmentParams(
         k=k, beta=beta, voxel_size=voxel, min_z=zr[0], max_z=zr[1], min_tree_points=min_pts
     )
-    return go_btn, gp, sp, mode
+    return go_btn, gp, sp, mode, auto_tile, tile_size, tile_overlap
 
 
 def sidebar_fit(mode: str = "stem_inventory") -> FitParams | None:
@@ -1556,7 +1685,7 @@ def main():
     kind, key, path, upload, demo, reader_opts, cloud_units = sidebar_source()
     U = sidebar_units(cloud_units)
     sidebar_profile(U)
-    run_btn, gp, sp, mode = sidebar_segmentation()
+    run_btn, gp, sp, mode, auto_tile, tile_size, tile_overlap = sidebar_segmentation()
     fp = sidebar_fit(mode)
 
     if fp is not None:
@@ -1580,24 +1709,48 @@ def main():
         else:
             progress = st.progress(0.0, "loading point cloud…")
             try:
-                cloud, truth = load_source(
-                    kind,
-                    key,
-                    path,
-                    tuple(sorted(reader_opts.items())),
-                    demo,
-                    upload,
-                    cloud_units,
-                    st.session_state.get("crop", "") if kind != "demo" else "",
+                manual_crop = st.session_state.get("crop", "") if kind != "demo" else ""
+                use_auto_tiles = (
+                    auto_tile and mode == "airborne_screen" and kind == "path"
+                    and not manual_crop
                 )
-                seg = run_segmentation(cloud, gp, sp, progress, mode)
+                if use_auto_tiles:
+                    inputs = inv.expand_inputs(path)
+                    use_auto_tiles = bool(inputs) and all(
+                        p.suffix.lower() in (".las", ".laz") for p in inputs
+                    )
+                if use_auto_tiles:
+                    seg = run_tiled_canopy_screen(
+                        inputs, gp, sp, progress, units=cloud_units,
+                        tile_size=tile_size, overlap=tile_overlap,
+                        reader_options=reader_opts,
+                    )
+                    truth = None
+                    cloud = None
+                    source_text = "; ".join(seg["sources"])
+                    n_points = seg["n_points"]
+                else:
+                    cloud, truth = load_source(
+                        kind,
+                        key,
+                        path,
+                        tuple(sorted(reader_opts.items())),
+                        demo,
+                        upload,
+                        cloud_units,
+                        manual_crop,
+                    )
+                    seg = run_segmentation(cloud, gp, sp, progress, mode)
+                    source_text = "; ".join(cloud.sources)
+                    n_points = len(cloud.xyz)
                 seg.update(
                     source_key=key,
                     mode=mode,
                     truth=truth,
-                    source="; ".join(cloud.sources),
-                    n_points=len(cloud.xyz),
+                    source=source_text,
+                    n_points=n_points,
                     input_path=path if kind == "path" else "",
+                    auto_tiled=bool(use_auto_tiles),
                 )
                 st.session_state["seg"] = seg
                 stale = False
@@ -1623,6 +1776,13 @@ def main():
             "The source changed since the last run; results below are for the previous source. Press **Run tree extraction** to update."
         )
     if seg.get("mode") == "airborne_screen":
+        if seg.get("auto_tiled"):
+            st.info(
+                f"Automatically screened and merged {seg.get('tile_count', 0)} overlapping tiles "
+                f"({seg.get('skipped_tiles', 0)} empty tiles skipped). "
+                "Candidates are assigned by their XY center and near-identical results within "
+                "1.5 m across tile seams are merged."
+            )
         canopy_screen_panel(seg)
         return
     if fp is None:
