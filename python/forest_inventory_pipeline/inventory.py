@@ -47,6 +47,7 @@ from .guards import (  # noqa: F401  (part of this module's interface)
     _file_extent,
     _las_crs,
     available_memory_bytes,
+    check_knn_memory,
     check_memory,
     peak_memory_bytes,
     separate_frames,
@@ -581,6 +582,7 @@ def segment_trees(normalized: np.ndarray, params: SegmentParams) -> tuple[np.nda
             "segment",
             f"{len(work)} points after voxel_size={params.voxel_size} downsampling (need > k={params.k}); reduce voxel_size or k",
         )
+    check_knn_memory(len(work), params.k)
     logger.info(
         f"clustering {len(work):,} points (slice {len(sliced):,}) with k={params.k}, beta={params.beta}"
     )

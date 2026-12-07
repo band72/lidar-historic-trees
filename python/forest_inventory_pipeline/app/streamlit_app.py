@@ -14,6 +14,7 @@ Interaction model
 from __future__ import annotations
 
 import hashlib
+from html import escape
 import io
 import tempfile
 import time
@@ -73,6 +74,24 @@ def _log_dir() -> Path:
         base = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state"))
         return base / "lidar-tree-inventory" / "logs"
     return Path.cwd() / "fip_output"
+
+
+def app_version() -> str:
+    """Installed VERSION file, falling back to package metadata for source runs."""
+    import sys
+    from importlib.metadata import PackageNotFoundError, version
+
+    version_file = Path(sys.executable).resolve().parent / "VERSION"
+    try:
+        installed = version_file.read_text(encoding="utf-8").strip()
+        if installed:
+            return installed
+    except OSError:
+        pass
+    try:
+        return version("forest_inventory_pipeline")
+    except PackageNotFoundError:
+        return "development"
 
 
 LOG_DIR = _log_dir()
@@ -147,7 +166,9 @@ def load_source(
     return inv.load_cloud(path, units=units, crop=crop or None, **opts), None
 
 
-def run_segmentation(cloud, gp: inv.GroundParams, sp: inv.SegmentParams, progress) -> dict:
+def run_segmentation(
+    cloud, gp: inv.GroundParams, sp: inv.SegmentParams, progress, mode: str = "stem_inventory"
+) -> dict:
     t0 = time.perf_counter()
     points = cloud.xyz
     # stop now, not when the system kills the app minutes later (2022-03-08: six segments,
@@ -164,8 +185,10 @@ def run_segmentation(cloud, gp: inv.GroundParams, sp: inv.SegmentParams, progres
         raise inv.StageError(
             "segment", "no tree instances found; try a smaller beta, a smaller k or a lower min_z"
         )
-    progress.progress(0.9, "indexing what is above the stems (roof check)…")
-    overhead = inv.OverheadIndex(normalized, non_ground[:, 2])
+    overhead = None
+    if mode == "stem_inventory":
+        progress.progress(0.9, "indexing what is above the stems (roof check)…")
+        overhead = inv.OverheadIndex(normalized, non_ground[:, 2])
     progress.progress(1.0, f"found {len(trees)} candidate trees")
     run_id = hashlib.sha1(f"{time.time()}{len(points)}".encode()).hexdigest()[:10]
     return dict(
@@ -328,6 +351,17 @@ def sidebar_segmentation():
     st.sidebar.header("2 · Find trees")
     st.sidebar.caption("Slow stages: adjust, then press **Run tree extraction**.")
     with st.sidebar.form("segmentation"):
+        mode = st.selectbox(
+            "Workflow",
+            ["stem_inventory", "airborne_screen"],
+            key="s_workflow",
+            format_func={
+                "stem_inventory": "Stem inventory (DBH)",
+                "airborne_screen": "Airborne canopy screening (no DBH)",
+            }.get,
+            help="Airborne screening segments canopy returns for review. It does not estimate "
+            "trunk positions or DBH.",
+        )
         with st.expander("Ground (CSF)", expanded=False):
             cloth = st.slider(
                 "Cloth resolution (m)",
@@ -384,7 +418,15 @@ def sidebar_segmentation():
                 key="s_voxel",
                 help="Downsampling for clustering only; fitting uses full resolution.",
             )
-            zr = st.slider("Height slice (m)", 0.0, 15.0, step=0.1, key="s_zr")
+            if mode == "airborne_screen":
+                zr = st.slider(
+                    "Canopy height range (m)", 0.0, 60.0, (2.0, 30.0), 0.5,
+                    key="s_canopy_zr",
+                    help="Height above ground used to segment canopy candidates. Adjust for the "
+                    "canopy height in this site.",
+                )
+            else:
+                zr = st.slider("Height slice (m)", 0.0, 15.0, step=0.1, key="s_zr")
             min_pts = st.slider("Min points per tree", 10, 2000, step=10, key="s_minpts")
         go_btn = st.form_submit_button("Run tree extraction", type="primary", width="stretch")
     gp = inv.GroundParams(
@@ -397,12 +439,15 @@ def sidebar_segmentation():
     sp = inv.SegmentParams(
         k=k, beta=beta, voxel_size=voxel, min_z=zr[0], max_z=zr[1], min_tree_points=min_pts
     )
-    return go_btn, gp, sp
+    return go_btn, gp, sp, mode
 
 
-def sidebar_fit() -> FitParams | None:
+def sidebar_fit(mode: str = "stem_inventory") -> FitParams | None:
     st.sidebar.header("3 · Fit stems (live)")
     s = st.sidebar
+    if mode == "airborne_screen":
+        s.info("Stem fitting is disabled in airborne canopy screening. Results are canopy candidates only.")
+        return None
     if U.feet:
         bh = float(
             to_metres(
@@ -539,6 +584,18 @@ def sidebar_fit() -> FitParams | None:
             disabled=not trunk_check,
             help="Shrubs, walls and foliage spread far beyond a trunk surface.",
         )
+        continuity = st.slider(
+            "Minimum trunk continuity (%)",
+            0,
+            100,
+            80,
+            step=5,
+            key="f_continuity",
+            disabled=not trunk_check,
+            help="Minimum share of 10 cm height slices between 1 m and the crown that must "
+            "contain trunk-surface points. Lower values accept gaps more readily, but can "
+            "also admit shrubs, clutter, or fragmented returns.",
+        )
         st.slider(
             "Max. share of points filling the inside", 0.0, 1.0, step=0.05, key="f_interior",
             disabled=not trunk_check, help="Scanned from outside, a trunk is hollow.",
@@ -636,6 +693,7 @@ def sidebar_fit() -> FitParams | None:
             reject_roof_posts=roof,
             min_top_above_breast_height=float(st.session_state["f_minh"]),
             min_stem_dominance=float(st.session_state["f_dom"]),
+            min_stem_continuity=float(continuity) / 100,
             max_interior_fraction=float(st.session_state["f_interior"]),
             stem_check_top=float(st.session_state["f_checktop"]),
             pole_action=st.session_state["f_pole"],
@@ -669,12 +727,106 @@ def rejection_panel(records) -> None:
             "reasons. Most rejected objects are not trees (shrubs, posts, walls, scatter): look "
             "at a few in *Tree detail* before loosening a setting."
         )
+        failed = [r for r in records if r.status == STATUS_FAILED]
+        st.caption(
+            f"The Map tab shows all {len(failed):,} rejected candidates as red X markers; "
+            "hover for each rejection reason and select one to inspect its points."
+        )
         st.dataframe(
             pd.DataFrame([{"Reason": w["reason"], "Objects": w["count"],
                            "Setting to try": w["setting"]} for w in why]),
             hide_index=True,
             width="stretch",
         )
+
+
+def stem_support_precheck(trees: dict[int, np.ndarray], fp: FitParams) -> dict:
+    """Count candidate support in the DBH band and above it before running stem fits."""
+    band_candidates = 0
+    rising_candidates = 0
+    band_points = 0
+    for points in trees.values():
+        z = points[:, 2]
+        in_band = np.abs(z - fp.breast_height) <= fp.band_half_width
+        n_band = int(in_band.sum())
+        band_points += n_band
+        if n_band >= fp.min_band_points:
+            band_candidates += 1
+            if np.percentile(z, 95) >= fp.breast_height + 0.3:
+                rising_candidates += 1
+    return {
+        "candidates": len(trees),
+        "band_points": band_points,
+        "band_candidates": band_candidates,
+        "rising_candidates": rising_candidates,
+    }
+
+
+def canopy_screen_panel(seg: dict) -> None:
+    """Show canopy segmentation candidates without presenting them as measured trees."""
+    st.subheader("Airborne canopy screening")
+    st.warning(
+        "These are height-slice clusters for review, not validated individual crowns or stem "
+        "locations. This workflow does not calculate DBH."
+    )
+    rows = []
+    for tid, points in sorted(seg["trees"].items()):
+        rows.append({
+            "candidate": tid,
+            "x": float(np.median(points[:, 0])),
+            "y": float(np.median(points[:, 1])),
+            "top_height_m": float(np.percentile(points[:, 2], 95)),
+            "points": len(points),
+        })
+    df = pd.DataFrame(rows)
+    if df.empty:
+        st.info("No canopy candidates were found in the selected height range.")
+        return
+    df["x_display"] = U.L(df.x)
+    df["y_display"] = U.L(df.y)
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Canopy candidates", f"{len(df):,}")
+    c2.metric("Median 95th-percentile height", f"{df.top_height_m.median():.1f} m")
+    c3.metric("Selected height range", f"{seg['sp'].min_z:.1f}–{seg['sp'].max_z:.1f} m")
+    fig = go.Figure(go.Scattergl(
+        x=df.x_display,
+        y=df.y_display,
+        mode="markers",
+        marker=dict(
+            size=np.clip(np.sqrt(df.points) * 0.25, 5, 18),
+            color=df.top_height_m,
+            colorscale="Viridis",
+            colorbar=dict(title="Top (m)"),
+            showscale=True,
+        ),
+        customdata=np.c_[df.candidate, df.top_height_m, df.points],
+        hovertemplate="Candidate %{customdata[0]}<br>95th percentile %{customdata[1]:.1f} m"
+        "<br>%{customdata[2]} points<extra></extra>",
+    ))
+    fig.update_layout(
+        height=560,
+        xaxis_title=f"x ({U.ul})",
+        yaxis_title=f"y ({U.ul})",
+        yaxis_scaleanchor="x",
+        yaxis_scaleratio=1,
+        margin=dict(l=10, r=10, t=20, b=10),
+    )
+    st.plotly_chart(fig, width="stretch")
+    st.dataframe(
+        df[["candidate", "x_display", "y_display", "top_height_m", "points"]].rename(
+            columns={"x_display": f"x ({U.ul})", "y_display": f"y ({U.ul})"}
+        ),
+        hide_index=True,
+        width="stretch",
+    )
+    st.download_button(
+        "Download canopy candidates CSV",
+        df[["candidate", "x_display", "y_display", "top_height_m", "points"]]
+        .rename(columns={"x_display": f"x_{U.unit}", "y_display": f"y_{U.unit}"})
+        .to_csv(index=False),
+        "canopy_candidates.csv",
+        "text/csv",
+    )
 
 
 def records_frame(records) -> pd.DataFrame:
@@ -1390,16 +1542,22 @@ def main():
     )
     _init()
     st.title("🌲 LiDAR tree inventory")
+    st.markdown(
+        f"<div style='text-align:center; opacity:0.7; margin-top:-0.8rem'>"
+        f"Version {escape(app_version())}</div>",
+        unsafe_allow_html=True,
+    )
     st.caption(
-        "Find trees in a point cloud, fit each stem at breast height, and report DBH with a confidence interval."
+        "Segment point clouds for stem inventory or airborne canopy screening. DBH is reported "
+        "only in stem inventory mode."
     )
 
     global U
     kind, key, path, upload, demo, reader_opts, cloud_units = sidebar_source()
     U = sidebar_units(cloud_units)
     sidebar_profile(U)
-    run_btn, gp, sp = sidebar_segmentation()
-    fp = sidebar_fit()
+    run_btn, gp, sp, mode = sidebar_segmentation()
+    fp = sidebar_fit(mode)
 
     if fp is not None:
         for issue in inv.check_band_inside_slice(fp, sp):
@@ -1432,9 +1590,10 @@ def main():
                     cloud_units,
                     st.session_state.get("crop", "") if kind != "demo" else "",
                 )
-                seg = run_segmentation(cloud, gp, sp, progress)
+                seg = run_segmentation(cloud, gp, sp, progress, mode)
                 seg.update(
                     source_key=key,
+                    mode=mode,
                     truth=truth,
                     source="; ".join(cloud.sources),
                     n_points=len(cloud.xyz),
@@ -1463,20 +1622,89 @@ def main():
         st.warning(
             "The source changed since the last run; results below are for the previous source. Press **Run tree extraction** to update."
         )
+    if seg.get("mode") == "airborne_screen":
+        canopy_screen_panel(seg)
+        return
     if fp is None:
         return
+
+    precheck = stem_support_precheck(seg["trees"], fp)
+    with st.expander("Breast-height return precheck", expanded=precheck["band_candidates"] == 0):
+        m1, m2, m3 = st.columns(3)
+        m1.metric("Points in DBH band", f"{precheck['band_points']:,}")
+        m2.metric(
+            "Candidates with enough band points",
+            f"{precheck['band_candidates']:,} / {precheck['candidates']:,}",
+        )
+        m3.metric("Also reaching above breast height", f"{precheck['rising_candidates']:,}")
+        st.caption(
+            f"The band is {fp.breast_height - fp.band_half_width:.2f}–"
+            f"{fp.breast_height + fp.band_half_width:.2f} m above ground. This checks point "
+            "availability only; it does not prove that points form real trunk surfaces."
+        )
+        if precheck["band_candidates"] == 0:
+            st.error(
+                "No candidate has enough returns in the DBH band. These data cannot support "
+                "reliable DBH fits with the current breast height and band width."
+            )
+        elif precheck["band_candidates"] < max(3, 0.1 * precheck["candidates"]):
+            st.warning(
+                "Only a small share of candidates has enough breast-height returns. Inspect "
+                "the point cloud at that height before relaxing the trunk checks."
+            )
 
     with st.spinner("fitting stems…"):
         try:
             records = fit_all(seg["run_id"], asdict(fp), seg)
+            baseline_ids = None
+            if fp.reject_non_stems and abs(fp.min_stem_continuity - 0.8) > 1e-9:
+                baseline_fit = asdict(fp)
+                baseline_fit["min_stem_continuity"] = 0.8
+                baseline_records = fit_all(seg["run_id"], baseline_fit, seg)
+                baseline_ids = {r.tree_id for r in baseline_records if r.fitted}
         except Exception as exc:
             _fail("Fitting", exc)
             return
+    if baseline_ids is not None:
+        selected_ids = {r.tree_id for r in records if r.fitted}
+        gained = len(selected_ids - baseline_ids)
+        lost = len(baseline_ids - selected_ids)
+        st.info(
+            f"Continuity sensitivity vs the 80% default: {gained - lost:+d} net fitted "
+            f"candidates ({gained} newly passed, {lost} no longer passed). "
+            "Review changed candidates on the map before exporting."
+        )
     records = inv.apply_additions(inv.apply_exclusions(records, excluded_map(seg)), added_map(seg))
     df = to_display(match_truth(records_frame(records), seg.get("truth")))
     if df.empty:
         st.warning("No trees to show.")
         return
+    all_failed = bool(records) and not any(r.fitted for r in records)
+    if all_failed:
+        why = inv.rejection_summary(records)
+        reasons = {row["reason"] for row in why}
+        if reasons & {
+            "too little of the cluster on the trunk",
+            "trunk not continuous",
+            "lean beyond the limit",
+            "too few points at breast height",
+        }:
+            st.error(
+                "No stems could be measured, so this run has no DBH results. The candidates "
+                "do not contain enough continuous, near-vertical trunk surface at breast "
+                "height. This commonly happens with airborne canopy LiDAR, which records "
+                "crowns and ground but few trunk returns. Inspect a height-normalized slice "
+                "from about 1–3 m above ground. For a stem inventory, use ground-based "
+                "mobile or terrestrial LiDAR with visible trunk returns. Do not loosen the "
+                "trunk checks unless that slice visibly contains stems; doing so can turn "
+                "shrubs and clutter into false DBH measurements."
+            )
+        else:
+            st.error(
+                "No stems could be measured, so this run has no DBH results. Review the "
+                "rejection reasons below and inspect several candidate point clusters before "
+                "changing fitting limits."
+            )
     summary_row(df, seg["extent"], seg.get("truth"))
     rejection_panel(records)
 
@@ -1485,6 +1713,12 @@ def main():
         ["Map", "Tree detail", "Table & export", "Calibration", "Settings", "Log"]
     )
     with tab_map:
+        n_rejected = sum(r.status == STATUS_FAILED for r in records)
+        if n_rejected:
+            st.caption(
+                f"Showing {n_rejected:,} rejected candidates as red X markers. Hover for the "
+                "rejection reason; select one to inspect its points in Tree detail."
+            )
         event = st.plotly_chart(
             plot_map(df, seg.get("truth")),
             width="stretch",

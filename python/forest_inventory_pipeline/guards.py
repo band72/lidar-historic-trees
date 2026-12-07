@@ -72,6 +72,9 @@ def separate_frames(extents) -> None:
 #: (157 B); a 233 M point run was killed while clustering, holding 40.6 GB and having asked
 #: for 51 GB (219 B): the peak lies above that, so the estimate uses 220
 BYTES_PER_POINT = 220
+# Quickshift++ holds both float distances and integer indices for every k-neighbour query.
+# A 50% margin covers copies and worker buffers in scikit-learn's parallel query.
+BYTES_PER_NEIGHBOR = 24
 
 
 def available_memory_bytes() -> int | None:
@@ -121,6 +124,22 @@ def check_memory(n_points: int) -> None:
             f"{free / gb:.0f} GB is available. Process fewer files at once (e.g. one segment), "
             "crop the cloud (--crop), or process it in tiles (command line: --tile 100). "
             "Closing other programs frees memory too. To run anyway: --no-memory-check."
+        )
+
+
+def check_knn_memory(n_points: int, k: int) -> None:
+    """Stop a Quickshift++ k-NN query before its N x k arrays can exhaust RAM."""
+    free = available_memory_bytes()
+    if free is None:
+        return
+    need = n_points * k * BYTES_PER_NEIGHBOR
+    if need > free:
+        gb = 1e9
+        raise InputDataError(
+            f"Quickshift++ clustering {n_points / 1e6:.1f} M points with k={k} may need "
+            f"about {need / gb:.0f} GB for neighbour arrays, but only {free / gb:.0f} GB "
+            "is currently available. Reduce the canopy height range, crop the cloud, increase "
+            "voxel size, or lower k, then run again."
         )
 
 

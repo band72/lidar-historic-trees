@@ -11,6 +11,24 @@ PKG = ROOT / "python" / "forest_inventory_pipeline"
 
 datas, binaries, hiddenimports = [], [], []
 
+# scikit-build-core's editable install keeps the compiled quickshift++ module in build/;
+# PyInstaller's package scan sees the Python wrappers but does not discover this extension.
+extension_patterns = (
+    "*/install/platlib/forest_inventory_pipeline/cluster/quickshiftpp/_quickshift_pybind*.so",
+    "*/install/platlib/forest_inventory_pipeline/cluster/quickshiftpp/_quickshift_pybind*.pyd",
+    "*/cpp/quickshift_pybind/_quickshift_pybind*.so",
+    "*/cpp/quickshift_pybind/_quickshift_pybind*.pyd",
+)
+quickshift_extension = next(
+    (path for pattern in extension_patterns for path in sorted((ROOT / "build").glob(pattern))),
+    None,
+)
+if quickshift_extension:
+    binaries.append((str(quickshift_extension), "forest_inventory_pipeline/cluster/quickshiftpp"))
+    hiddenimports.append("forest_inventory_pipeline.cluster.quickshiftpp._quickshift_pybind")
+else:
+    print("[fip.spec] quickshift++ compiled extension not found under build/")
+
 # packages with data files, dynamic imports or native libraries
 for name in ("streamlit", "plotly", "ezdxf", "rosbags", "open3d", "CSF", "laspy", "lazrs"):
     try:
