@@ -161,6 +161,7 @@ def run_tiled(
     reader_options: dict | None = None,
     cloud=None,
     check_frames: bool = True,
+    progress=None,
 ):
     """
     Run ``inventory.process_cloud`` on every buffered tile and assemble one result.
@@ -205,7 +206,9 @@ def run_tiled(
     logger.info(f"{len(tiles)} tiles of {size:g} m with {overlap:g} m overlap")
 
     results, summaries = [], []
-    for t in tiles:
+    for tile_index, t in enumerate(tiles, start=1):
+        if progress:
+            progress((tile_index - 1) / len(tiles), f"stem tile {tile_index}/{len(tiles)}: {t.name}")
         t0 = time.perf_counter()
         info = dict(name=t.name, core=[round(v, 3) for v in t.core], points=0, trees=0,
                     seconds=0.0, skipped="")
@@ -262,6 +265,8 @@ def run_tiled(
         counts[r.extra["tile"]] = counts.get(r.extra["tile"], 0) + 1
     for info in summaries:
         info["trees"] = counts.get(info["name"], 0)
+    if progress:
+        progress(1.0, f"merged {len(kept)} stem candidates from {len(tiles)} tiles")
     return kept, summaries
 
 

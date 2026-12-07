@@ -312,6 +312,74 @@ def run_tiled_canopy_screen(
     )
 
 
+def run_tiled_stem_inventory(
+    inputs, gp: inv.GroundParams, sp: inv.SegmentParams, fp: FitParams, progress,
+    *, units: str = "auto", tile_size: float = 200.0, overlap: float = 20.0,
+    reader_options: dict | None = None, progress_offset: float = 0.0,
+    progress_scale: float = 1.0,
+) -> dict:
+    """Fit and merge stem records from overlapping LAS/LAZ tiles."""
+    from forest_inventory_pipeline import tiling
+    from forest_inventory_pipeline.errors import InputDataError
+
+    probe = tiling.cloud_extent(inputs, units)
+    if probe is None:
+        raise InputDataError("automatic stem tiling requires LAS/LAZ input files")
+    extent, source_units = probe
+    meta = tiling.input_metadata(inputs) or {}
+
+    class StemProgress:
+        def progress(self, fraction, text):
+            progress.progress(progress_offset + progress_scale * float(fraction), text)
+
+    records, summaries = tiling.run_tiled(
+        inputs,
+        tile_size,
+        overlap,
+        gp,
+        sp,
+        fp,
+        units=units,
+        reader_options=reader_options or {},
+        keep_points=True,
+        progress=StemProgress().progress,
+    )
+
+
+    return dict(
+        run_id=hashlib.sha1(f"stem:{time.time()}:{len(records)}".encode()).hexdigest()[:10],
+        trees={},
+        tiled_records=records,
+        run_fit=asdict(fp),
+        tile_summaries=summaries,
+        tile_count=len(summaries),
+        gp=gp,
+        sp=sp,
+        ground=None,
+        overhead=None,
+        seconds=sum(float(s["seconds"]) for s in summaries),
+        extent=np.array([extent[2]-extent[0], extent[3]-extent[1], 0.0]),
+        units=source_units,
+        crs=meta.get("crs"),
+        crs_wkt=meta.get("crs_wkt"),
+        sources=meta.get("sources", [str(inputs)]),
+        classified=True,
+        n_points=sum(int(s["points"]) for s in summaries),
+    )
+
+
+def run_stem_inventory_cloud(cloud, gp: inv.GroundParams, fp: FitParams) -> list:
+    """Run a separate 1–4 m stem segmentation and DBH fit on a loaded crop."""
+    return inv.process_cloud(
+        cloud.xyz,
+        cloud.classification,
+        gp,
+        inv.SegmentParams(),
+        fp,
+        keep_points=True,
+    )
+
+
 @st.cache_resource(show_spinner=False, max_entries=16)
 def fit_all(run_id: str, fit_dict: dict, _seg: dict):
     """Cached on (segmentation run, fit parameters); results are shared, not copied, so
@@ -464,7 +532,8 @@ def sidebar_segmentation():
                 "airborne_screen": "Airborne canopy screening (no DBH)",
             }.get,
             help="Airborne screening segments canopy returns for review. It does not estimate "
-            "trunk positions or DBH.",
+            "trunks from canopy points; enable the separate stem pass to calculate DBH where "
+            "lower trunk returns are available.",
         )
         with st.expander("Ground (CSF)", expanded=False):
             cloth = st.slider(
@@ -535,7 +604,11 @@ def sidebar_segmentation():
                     "canopy height in this site.",
                 )
             else:
-                zr = st.slider("Height slice (m)", 0.0, 15.0, step=0.1, key="s_zr")
+                zr = st.slider(
+                    "Height slice (m)", 0.0, 15.0, (1.0, 4.0), 0.1,
+                    key="s_zr",
+                    help="Height above ground used for stem clustering; keep breast height inside this range.",
+                )
             min_pts = st.slider(
                 "Min points per tree", 10, 2000, step=10, value=50,
                 key="s_minpts_air" if air else "s_minpts",
@@ -555,8 +628,28 @@ def sidebar_segmentation():
                     "Tile overlap (m)", 10, overlap_max,
                     min(20, overlap_max), 5, key="s_air_tile_overlap",
                 )
+                include_stems = st.checkbox(
+                    "Also calculate stems and DBH where returns support it",
+                    value=True,
+                    key="s_air_include_stems",
+                    help="Runs a separate low-height stem pass on the same tiles. Successful "
+                    "fits are reported; unsupported stems stay in the results with a failure reason.",
+                )
         else:
-            auto_tile, tile_size, tile_overlap = False, 200, 20
+            with st.expander("Large LAS/LAZ files", expanded=False):
+                auto_tile = st.checkbox(
+                    "Automatically crop into tiles and merge stem results",
+                    value=True,
+                    key="s_stem_auto_tile",
+                    help="Reads LAS/LAZ in overlapping crops and merges duplicate stem fits.",
+                )
+                tile_size = st.slider("Tile core size (m)", 50, 500, 200, 25, key="s_stem_tile_size")
+                overlap_max = max(10, min(80, tile_size // 2 - 5))
+                tile_overlap = st.slider(
+                    "Tile overlap (m)", 10, overlap_max,
+                    min(20, overlap_max), 5, key="s_stem_tile_overlap",
+                )
+            include_stems = False
         go_btn = st.form_submit_button("Run tree extraction", type="primary", width="stretch")
     gp = inv.GroundParams(
         cloth_resolution=cloth,
@@ -568,15 +661,17 @@ def sidebar_segmentation():
     sp = inv.SegmentParams(
         k=k, beta=beta, voxel_size=voxel, min_z=zr[0], max_z=zr[1], min_tree_points=min_pts
     )
-    return go_btn, gp, sp, mode, auto_tile, tile_size, tile_overlap
+    return go_btn, gp, sp, mode, auto_tile, tile_size, tile_overlap, include_stems
 
 
 def sidebar_fit(mode: str = "stem_inventory") -> FitParams | None:
-    st.sidebar.header("3 · Fit stems (live)")
+    st.sidebar.header("3 · Stem fit settings")
     s = st.sidebar
     if mode == "airborne_screen":
-        s.info("Stem fitting is disabled in airborne canopy screening. Results are canopy candidates only.")
-        return None
+        s.info(
+            "Stem calculations run as a separate pass when enabled. DBH is reported only "
+            "when the input contains enough trunk returns near breast height."
+        )
     if U.feet:
         bh = float(
             to_metres(
@@ -954,6 +1049,47 @@ def canopy_screen_panel(seg: dict) -> None:
         .rename(columns={"x_display": f"x_{U.unit}", "y_display": f"y_{U.unit}"})
         .to_csv(index=False),
         "canopy_candidates.csv",
+        "text/csv",
+    )
+
+
+def stem_results_panel(seg: dict) -> None:
+    """Show stem-fit results, including failed attempts, alongside airborne candidates."""
+    st.subheader("Stem calculations (DBH)")
+    records = seg.get("stem_records") or []
+    if not records:
+        if seg.get("stem_error"):
+            st.error(f"Stem calculation pass could not complete: {seg['stem_error']}")
+        else:
+            st.info(
+                "Stem calculation was not run. Enable **Also calculate stems and DBH where returns "
+                "support it** and rerun extraction."
+            )
+        return
+    fitted = [r for r in records if r.fitted]
+    failed = len(records) - len(fitted)
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Stem candidates", f"{len(records):,}")
+    c2.metric("DBH measured", f"{len(fitted):,}")
+    c3.metric("Unmeasurable / rejected", f"{failed:,}")
+    if not fitted:
+        st.warning(
+            "No DBH passed the stem checks. Failed candidates remain in the table and CSV with "
+            "their rejection reasons; this airborne cloud may not contain enough trunk returns "
+            "near breast height."
+        )
+    df = pd.DataFrame([r.to_row(U.unit) for r in records])
+    columns = [
+        c for c in (
+            "tree_id", "status", "x", "y", "dbh", "dbh_cm", "dbh_in", "ci_low", "ci_high",
+            "n_band_points", "arc_coverage", "inlier_ratio", "message",
+        ) if c in df
+    ]
+    st.dataframe(df[columns], hide_index=True, width="stretch")
+    st.download_button(
+        "Download stem calculations CSV",
+        df[columns].to_csv(index=False),
+        "stem_calculations.csv",
         "text/csv",
     )
 
@@ -1677,19 +1813,20 @@ def main():
         unsafe_allow_html=True,
     )
     st.caption(
-        "Segment point clouds for stem inventory or airborne canopy screening. DBH is reported "
-        "only in stem inventory mode."
+        "Segment point clouds for stem inventory or airborne canopy screening. Airborne mode "
+        "can also attempt stem fits when lower trunk returns are present."
     )
 
     global U
     kind, key, path, upload, demo, reader_opts, cloud_units = sidebar_source()
     U = sidebar_units(cloud_units)
     sidebar_profile(U)
-    run_btn, gp, sp, mode, auto_tile, tile_size, tile_overlap = sidebar_segmentation()
+    run_btn, gp, sp, mode, auto_tile, tile_size, tile_overlap, include_stems = sidebar_segmentation()
     fp = sidebar_fit(mode)
 
     if fp is not None:
-        for issue in inv.check_band_inside_slice(fp, sp):
+        fit_seg = inv.SegmentParams() if mode == "airborne_screen" else sp
+        for issue in inv.check_band_inside_slice(fp, fit_seg):
             st.sidebar.warning(issue)
     drive_panel(
         U,
@@ -1710,21 +1847,47 @@ def main():
             progress = st.progress(0.0, "loading point cloud…")
             try:
                 manual_crop = st.session_state.get("crop", "") if kind != "demo" else ""
-                use_auto_tiles = (
-                    auto_tile and mode == "airborne_screen" and kind == "path"
-                    and not manual_crop
-                )
+                use_auto_tiles = auto_tile and kind == "path" and not manual_crop
                 if use_auto_tiles:
                     inputs = inv.expand_inputs(path)
                     use_auto_tiles = bool(inputs) and all(
                         p.suffix.lower() in (".las", ".laz") for p in inputs
                     )
                 if use_auto_tiles:
-                    seg = run_tiled_canopy_screen(
-                        inputs, gp, sp, progress, units=cloud_units,
-                        tile_size=tile_size, overlap=tile_overlap,
-                        reader_options=reader_opts,
-                    )
+                    if mode == "airborne_screen":
+                        class CanopyProgress:
+                            def progress(self, fraction, text):
+                                progress.progress(float(fraction) * (0.5 if include_stems else 1.0), text)
+
+                        seg = run_tiled_canopy_screen(
+                            inputs, gp, sp, CanopyProgress(), units=cloud_units,
+                            tile_size=tile_size, overlap=tile_overlap,
+                            reader_options=reader_opts,
+                        )
+                        if include_stems and fp is not None:
+                            try:
+                                stem = run_tiled_stem_inventory(
+                                    inputs, gp, inv.SegmentParams(), fp, progress,
+                                    units=cloud_units, tile_size=tile_size, overlap=tile_overlap,
+                                    reader_options=reader_opts, progress_offset=0.5,
+                                    progress_scale=0.5,
+                                )
+                                seg["stem_records"] = stem["tiled_records"]
+                                seg["stem_tile_summaries"] = stem["tile_summaries"]
+                                seg["stem_fit"] = stem["run_fit"]
+                                seg["stem_sp"] = stem["sp"]
+                                seg["stem_error"] = ""
+                                seg["seconds"] += stem["seconds"]
+                            except Exception as exc:
+                                seg["stem_records"] = []
+                                seg["stem_error"] = str(exc)
+                                logger.exception(f"airborne stem pass failed: {exc}")
+                    else:
+                        seg = run_tiled_stem_inventory(
+                            inputs, gp, sp, fp, progress, units=cloud_units,
+                            tile_size=tile_size, overlap=tile_overlap,
+                            reader_options=reader_opts,
+                        )
                     truth = None
                     cloud = None
                     source_text = "; ".join(seg["sources"])
@@ -1741,6 +1904,16 @@ def main():
                         manual_crop,
                     )
                     seg = run_segmentation(cloud, gp, sp, progress, mode)
+                    if mode == "airborne_screen" and include_stems and fp is not None:
+                        try:
+                            progress.progress(0.5, "stem segmentation and DBH fitting…")
+                            seg["stem_records"] = run_stem_inventory_cloud(cloud, gp, fp)
+                            seg["stem_fit"] = asdict(fp)
+                            seg["stem_sp"] = inv.SegmentParams()
+                            seg["stem_error"] = ""
+                        except Exception as exc:
+                            seg["stem_records"] = []
+                            seg["stem_error"] = str(exc)
                     source_text = "; ".join(cloud.sources)
                     n_points = len(cloud.xyz)
                 seg.update(
@@ -1751,11 +1924,15 @@ def main():
                     n_points=n_points,
                     input_path=path if kind == "path" else "",
                     auto_tiled=bool(use_auto_tiles),
+                    tile_size=tile_size,
+                    tile_overlap=tile_overlap,
                 )
                 st.session_state["seg"] = seg
                 stale = False
                 logger.info(
-                    f"segmentation run {seg['run_id']}: {len(seg['trees'])} trees in {seg['seconds']:.1f}s"
+                    f"segmentation run {seg['run_id']}: "
+                    f"{len(seg.get('trees', {})) or len(seg.get('tiled_records', []))} candidates "
+                    f"in {seg['seconds']:.1f}s"
                 )
             except Exception as exc:
                 progress.empty()
@@ -1775,6 +1952,14 @@ def main():
         st.warning(
             "The source changed since the last run; results below are for the previous source. Press **Run tree extraction** to update."
         )
+    saved_fit = seg.get("stem_fit") or seg.get("run_fit")
+    if fp is not None and saved_fit:
+        if asdict(fp) != saved_fit:
+            st.warning(
+                "The displayed stem results use the fit settings saved when extraction ran. "
+                "Press **Run tree extraction** to apply the changed stem settings."
+            )
+        fp = FitParams(**saved_fit)
     if seg.get("mode") == "airborne_screen":
         if seg.get("auto_tiled"):
             st.info(
@@ -1784,40 +1969,57 @@ def main():
                 "1.5 m across tile seams are merged."
             )
         canopy_screen_panel(seg)
+        stem_results_panel(seg)
         return
     if fp is None:
         return
 
-    precheck = stem_support_precheck(seg["trees"], fp)
-    with st.expander("Breast-height return precheck", expanded=precheck["band_candidates"] == 0):
-        m1, m2, m3 = st.columns(3)
-        m1.metric("Points in DBH band", f"{precheck['band_points']:,}")
-        m2.metric(
-            "Candidates with enough band points",
-            f"{precheck['band_candidates']:,} / {precheck['candidates']:,}",
-        )
-        m3.metric("Also reaching above breast height", f"{precheck['rising_candidates']:,}")
-        st.caption(
-            f"The band is {fp.breast_height - fp.band_half_width:.2f}–"
-            f"{fp.breast_height + fp.band_half_width:.2f} m above ground. This checks point "
-            "availability only; it does not prove that points form real trunk surfaces."
-        )
-        if precheck["band_candidates"] == 0:
-            st.error(
-                "No candidate has enough returns in the DBH band. These data cannot support "
-                "reliable DBH fits with the current breast height and band width."
+    if seg.get("tiled_records"):
+        fitted_tiled = sum(r.fitted for r in seg["tiled_records"])
+        band_supported = sum(r.n_band_points >= fp.min_band_points for r in seg["tiled_records"])
+        with st.expander("Breast-height return precheck", expanded=band_supported == 0):
+            m1, m2 = st.columns(2)
+            m1.metric("Stem candidates with fit records", f"{len(seg['tiled_records']):,}")
+            m2.metric("Candidates with enough breast-height returns", f"{band_supported:,}")
+            st.caption(
+                f"Band: {fp.breast_height - fp.band_half_width:.2f}–"
+                f"{fp.breast_height + fp.band_half_width:.2f} m above ground; "
+                f"{fitted_tiled:,} DBH fits passed the checks."
             )
-        elif precheck["band_candidates"] < max(3, 0.1 * precheck["candidates"]):
-            st.warning(
-                "Only a small share of candidates has enough breast-height returns. Inspect "
-                "the point cloud at that height before relaxing the trunk checks."
+    else:
+        precheck = stem_support_precheck(seg["trees"], fp)
+        with st.expander("Breast-height return precheck", expanded=precheck["band_candidates"] == 0):
+            m1, m2, m3 = st.columns(3)
+            m1.metric("Points in DBH band", f"{precheck['band_points']:,}")
+            m2.metric(
+                "Candidates with enough band points",
+                f"{precheck['band_candidates']:,} / {precheck['candidates']:,}",
             )
+            m3.metric("Also reaching above breast height", f"{precheck['rising_candidates']:,}")
+            st.caption(
+                f"The band is {fp.breast_height - fp.band_half_width:.2f}–"
+                f"{fp.breast_height + fp.band_half_width:.2f} m above ground. This checks point "
+                "availability only; it does not prove that points form real trunk surfaces."
+            )
+            if precheck["band_candidates"] == 0:
+                st.error(
+                    "No candidate has enough returns in the DBH band. These data cannot support "
+                    "reliable DBH fits with the current breast height and band width."
+                )
+            elif precheck["band_candidates"] < max(3, 0.1 * precheck["candidates"]):
+                st.warning(
+                    "Only a small share of candidates has enough breast-height returns. Inspect "
+                    "the point cloud at that height before relaxing the trunk checks."
+                )
 
     with st.spinner("fitting stems…"):
         try:
-            records = fit_all(seg["run_id"], asdict(fp), seg)
+            records = (
+                seg["tiled_records"] if seg.get("tiled_records")
+                else fit_all(seg["run_id"], asdict(fp), seg)
+            )
             baseline_ids = None
-            if fp.reject_non_stems and abs(fp.min_stem_continuity - 0.8) > 1e-9:
+            if not seg.get("tiled_records") and fp.reject_non_stems and abs(fp.min_stem_continuity - 0.8) > 1e-9:
                 baseline_fit = asdict(fp)
                 baseline_fit["min_stem_continuity"] = 0.8
                 baseline_records = fit_all(seg["run_id"], baseline_fit, seg)
@@ -1899,7 +2101,9 @@ def main():
         st.plotly_chart(plot_dbh_ci(df, seg.get("truth")), width="stretch", theme="streamlit")
         st.caption(
             f"Bars are {fp.confidence:.0%} confidence intervals ({fp.ci_method}). "
-            f"Segmentation: {seg['n_points']:,} points, {len(seg['trees'])} candidates, {seg['seconds']:.1f} s. "
+            f"Segmentation: {seg['n_points']:,} processed points, "
+            f"{len(seg.get('tiled_records', [])) or len(seg.get('trees', {}))} candidates, "
+            f"{seg['seconds']:.1f} s. "
             f"Input units: {LABELS[seg.get('units', 'm')]}; CRS: {seg.get('crs') or 'unknown'}; "
             f"ground: {'file classification' if seg.get('classified') and seg['gp'].source != 'csf' else 'CSF'}."
         )
