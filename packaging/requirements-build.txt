@@ -1,17 +1,18 @@
 # Runtime + build dependencies for the installer builds (see packaging/README.md).
 # open3d itself is installed separately: open3d-cpu on Linux (no CUDA, ~4x smaller), open3d on Windows.
-typer[all]
+typer>=0.20
 cloth-simulation-filter
 numpy
 scipy
 scikit-learn
 pyyaml
 tqdm
-streamlit>=1.30
-plotly>=5.18
+streamlit>=1.51
+plotly>=6.0
 pandas>=2.0
 ezdxf>=1.1
 laspy[lazrs]>=2.4
+pyproj>=3.6
 rosbags
 pyinstaller>=6.10
 scikit-build-core
