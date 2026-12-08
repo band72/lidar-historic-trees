@@ -100,6 +100,9 @@ class FitParams:
     #: so the DBH stays the diameter at breast height. Off by default: it changes measurements.
     complete_partial_stems: bool = False
     max_band_half_width: float = 0.75
+    #: fit a single tapered stem surface to every point in the segmented 1–4 m slice.
+    #: Intended for airborne scans whose breast-height band is too sparse on its own.
+    full_height_taper: bool = False
     #: reject clusters that are not trunk-like (shrubs, posts, walls, sparse scatter); see
     #: ``trunk_features``. On real mobile-lidar data most raw clusters are not trunks.
     reject_non_stems: bool = True
@@ -180,6 +183,8 @@ class FitParams:
         def require(cond: bool, msg: str):
             if not cond:
                 raise ParameterError(msg)
+
+        require(isinstance(self.full_height_taper, bool), "full_height_taper must be boolean")
 
         require(
             0.1 <= self.breast_height <= 5.0,
@@ -821,10 +826,14 @@ def _visible_width_fit(
 
 
 def _fit_window(
-    points: np.ndarray, params: FitParams, seed_offset: int = 0, taper: bool = False
+    points: np.ndarray,
+    params: FitParams,
+    seed_offset: int = 0,
+    taper: bool = False,
+    full_height: bool = False,
 ) -> StemFit:
     """
-    Fit one stem in the window ``params.breast_height +- params.band_half_width``.
+    Fit one stem in the breast-height band, or the whole segmented height slice when requested.
 
     :param points: (N, 3) height-normalized points of ONE tree instance.
     :param seed_offset: mixed into ``params.seed`` so each tree gets its own deterministic stream.
@@ -835,8 +844,12 @@ def _fit_window(
     if points.ndim != 2 or points.shape[1] != 3:
         raise FitError(f"points must be (N, 3), got {points.shape}")
     points = points[np.all(np.isfinite(points), axis=1)]
-    band = band_points(points, params)
+    band = points if full_height else band_points(points, params)
     if len(band) < params.min_band_points:
+        if full_height:
+            raise FitError(
+                f"only {len(band)} points in the segmented stem-height slice (need {params.min_band_points})"
+            )
         raise FitError(
             f"only {len(band)} points in the breast-height band "
             f"[{params.breast_height - params.band_half_width:.2f}, "
@@ -851,6 +864,10 @@ def _fit_window(
         raise FitError("refinement diverged (non-finite parameters)")
     if taper and abs(theta[5]) > 0.05:
         raise FitError(f"implausible taper {theta[5] * 200:.1f} cm/m of diameter")
+    if taper and full_height:
+        fitted_radii = theta[4] + theta[5] * (band[:, 2] - params.breast_height)
+        if np.any(fitted_radii <= params.min_radius) or np.any(fitted_radii > params.max_radius):
+            raise FitError("tapered stem radius leaves the configured limits within the height slice")
     tilt = float(np.degrees(np.arctan(np.hypot(a, b))))
     assumed_vertical = False
     bad_tilt = tilt > params.max_tilt_deg
@@ -995,7 +1012,8 @@ def _fit_window(
     if (hi - lo) / dbh > params.max_relative_ci_width:
         warnings.append(f"wide CI ({(hi - lo) / dbh:.0%} of DBH)")
     if inlier_ratio < params.min_inlier_ratio:
-        warnings.append(f"low inlier ratio ({inlier_ratio:.0%}): clutter or branches in band")
+        where = "segmented height slice" if full_height else "band"
+        warnings.append(f"low inlier ratio ({inlier_ratio:.0%}): clutter or branches in {where}")
     if not converged:
         warnings.append("refinement hit the iteration limit")
 
@@ -1013,7 +1031,7 @@ def _fit_window(
         if params.ci_method == "analytic"
         else f"bootstrap-{params.bootstrap_block}",
         confidence=params.confidence,
-        n_band_points=int(len(band)),
+        n_band_points=int(len(band_points(points, params))),
         inlier_ratio=inlier_ratio,
         rmse=rmse,
         arc_coverage=coverage,
@@ -1061,6 +1079,20 @@ def _fit_stem(points: np.ndarray, params: FitParams, seed_offset: int = 0) -> St
     :raises FitError: when the tree cannot be fitted (too few points, no valid circle,
         implausible geometry). Callers record the reason and continue with the next tree.
     """
+    if params.full_height_taper:
+        try:
+            full = _fit_window(points, params, seed_offset, taper=True, full_height=True)
+        except FitError:
+            if not params.complete_partial_stems:
+                raise
+        else:
+            full.dbh_method = "full-height taper"
+            full.notes.append(
+                f"fit used all {len(points)} points in the segmented height slice; "
+                "DBH is the tapered model estimate at breast height"
+            )
+            return full
+
     if not params.complete_partial_stems:
         return _fit_window(points, params, seed_offset)
 

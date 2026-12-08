@@ -56,6 +56,7 @@ SETTING_LABELS = {
     "max_radius": "max DBH / 2 (m)", "max_tilt_deg": "max tilt (°)", "ovality_sd": "non-roundness",
     "reject_non_stems": "trunk check", "reject_roof_posts": "roof check",
     "min_surface_density": "points per m² of trunk", "complete_partial_stems": "complete partly seen stems",
+    "full_height_taper": "fit a tapered stem across the full height slice",
     "split_stems": "split merged stems", "stem_gap": "stem gap (m)", "min_dbh": "minimum DBH (m)",
     "min_top_above_breast_height": "must reach above breast height (m)",
     "min_stem_dominance": "share of points on the trunk", "max_interior_fraction": "max filled inside",
