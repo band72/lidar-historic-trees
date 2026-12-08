@@ -689,8 +689,8 @@ def sidebar_fit(mode: str = "stem_inventory") -> FitParams | None:
     s = st.sidebar
     if mode == "airborne_screen":
         s.info(
-            "Stem calculations run as a separate pass when enabled. DBH is reported only "
-            "when the input contains enough trunk returns near breast height."
+            "Canopy peak centers are found first and used to seed a separate lower-height stem "
+            "fit. The lower returns refine the center and determine DBH with a tapered model."
         )
     if U.feet:
         bh = float(

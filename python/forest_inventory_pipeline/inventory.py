@@ -837,9 +837,14 @@ def fit_trees(
     if len(hints):
         for tid, pts in trees.items():
             center = np.median(pts[:, :2], axis=0)
-            nearest = int(np.argmin(np.sum((hints - center) ** 2, axis=1)))
-            if np.linalg.norm(hints[nearest] - center) <= 5.0:
+            distances = np.linalg.norm(hints - center, axis=1)
+            nearest = int(np.argmin(distances))
+            if distances[nearest] <= 2.0:
                 hint_for[tid] = tuple(float(v) for v in hints[nearest])
+        logger.info(
+            f"canopy peak center hints matched {len(hint_for)} of {len(trees)} stem clusters "
+            "within 2 m"
+        )
     records: list[TreeRecord] = []
     t0 = time.perf_counter()
     n = len(trees)
@@ -848,7 +853,14 @@ def fit_trees(
     def _fit(item):
         tid, pts = item
         try:
-            return fit_stem(pts, fit, seed_offset=tid, center_hint=hint_for.get(tid)), ""
+            hint = hint_for.get(tid)
+            sf = fit_stem(pts, fit, seed_offset=tid, center_hint=hint)
+            if hint is not None and sf.dbh_method != "full-height taper":
+                sf.notes.append(
+                    f"canopy peak center ({hint[0]:.2f}, {hint[1]:.2f} m) "
+                    "seeded the stem fit; lower returns refined the center"
+                )
+            return sf, ""
         except FitError as exc:
             return None, str(exc)
         except Exception as exc:  # unexpected numeric failure: log with traceback, keep going

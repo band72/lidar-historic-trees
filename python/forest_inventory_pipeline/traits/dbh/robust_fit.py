@@ -1128,11 +1128,11 @@ def _fit_stem(
             return full
 
     if not params.complete_partial_stems:
-        return _fit_window(points, params, seed_offset, center_hint=center_hint)
+        return _fit_window(points, params, seed_offset)
 
     base, base_error = None, None
     try:
-        base = _fit_window(points, params, seed_offset, center_hint=center_hint)
+        base = _fit_window(points, params, seed_offset)
     except FitError as exc:
         base_error = exc
     if base is not None and base.arc_coverage >= params.min_arc_coverage:
@@ -1153,7 +1153,7 @@ def _fit_stem(
         if len(band_points(np.asarray(points, dtype=float), wide)) <= 1.1 * n_base:
             continue  # the extra height holds no new points (e.g. above the segmented slice)
         try:
-            cand = _fit_window(points, wide, seed_offset, taper=True, center_hint=center_hint)
+            cand = _fit_window(points, wide, seed_offset, taper=True)
         except FitError:
             continue
         if cand.inlier_ratio < params.min_inlier_ratio or cand.dbh_method == VISIBLE_WIDTH:
