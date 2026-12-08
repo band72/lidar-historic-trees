@@ -14,6 +14,8 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+import numpy as np
+
 from .errors import ParameterError
 
 MIN_SIZE = 20.0
@@ -161,6 +163,7 @@ def run_tiled(
     reader_options: dict | None = None,
     cloud=None,
     check_frames: bool = True,
+    center_hints: np.ndarray | None = None,
     progress=None,
 ):
     """
@@ -234,7 +237,18 @@ def run_tiled(
                 xyz = whole.xyz[m]
                 cls = whole.classification[m] if whole.classification is not None else None
             info["points"] = int(len(xyz))
-            records = inv.process_cloud(xyz, cls, gp, sp, fp, keep_points=keep_points)
+            tile_hints = center_hints
+            if center_hints is not None:
+                x0, y0, x1, y1 = t.buffered
+                center_hints = np.asarray(center_hints, dtype=float)
+                inside_hints = (
+                    (center_hints[:, 0] >= x0) & (center_hints[:, 0] <= x1)
+                    & (center_hints[:, 1] >= y0) & (center_hints[:, 1] <= y1)
+                )
+                tile_hints = center_hints[inside_hints]
+            records = inv.process_cloud(
+                xyz, cls, gp, sp, fp, keep_points=keep_points, center_hints=tile_hints
+            )
         except (InputDataError, StageError) as exc:
             if not _empty_tile(exc):
                 # out of memory, a read error, a units/CRS conflict: never a partial result

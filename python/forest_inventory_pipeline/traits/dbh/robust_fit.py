@@ -662,16 +662,32 @@ def band_points(points: np.ndarray, params: FitParams) -> np.ndarray:
 
 
 def _fit_once(
-    band: np.ndarray, params: FitParams, rng: np.random.Generator, taper: bool = False
+    band: np.ndarray,
+    params: FitParams,
+    rng: np.random.Generator,
+    taper: bool = False,
+    center_hint: tuple[float, float] | None = None,
 ) -> tuple[np.ndarray, bool]:
-    circle, _ = ransac_circle(
-        band,
-        iterations=params.ransac_iterations,
-        tolerance=params.inlier_tolerance,
-        min_radius=params.min_radius,
-        max_radius=params.max_radius,
-        rng=rng,
-    )
+    if center_hint is None:
+        circle, _ = ransac_circle(
+            band,
+            iterations=params.ransac_iterations,
+            tolerance=params.inlier_tolerance,
+            min_radius=params.min_radius,
+            max_radius=params.max_radius,
+            rng=rng,
+        )
+    else:
+        # A canopy peak can seed sparse lower returns; the stem fit still refines the center.
+        radial = np.hypot(band[:, 0] - center_hint[0], band[:, 1] - center_hint[1])
+        if taper:
+            _, radius = np.polyfit(band[:, 2] - params.breast_height, radial, 1)
+        else:
+            radius = np.median(radial)
+        circle = np.array([
+            center_hint[0], center_hint[1],
+            np.clip(radius, params.min_radius, params.max_radius),
+        ])
     theta0 = np.array([circle[0], circle[1], 0.0, 0.0, circle[2]] + ([0.0] if taper else []))
     theta, converged = refine_cylinder(
         band, theta0, params.breast_height, params.kernel_scale, params.lsq_iterations
@@ -831,6 +847,7 @@ def _fit_window(
     seed_offset: int = 0,
     taper: bool = False,
     full_height: bool = False,
+    center_hint: tuple[float, float] | None = None,
 ) -> StemFit:
     """
     Fit one stem in the breast-height band, or the whole segmented height slice when requested.
@@ -857,7 +874,7 @@ def _fit_window(
         )
 
     rng = np.random.default_rng([params.seed, seed_offset])
-    theta, converged = _fit_once(band, params, rng, taper=taper)
+    theta, converged = _fit_once(band, params, rng, taper=taper, center_hint=center_hint)
 
     x0, y0, a, b, r = theta[:5]
     if not np.all(np.isfinite(theta)):
@@ -1047,9 +1064,14 @@ def _fit_window(
     )
 
 
-def fit_stem(points: np.ndarray, params: FitParams, seed_offset: int = 0) -> StemFit:
+def fit_stem(
+    points: np.ndarray,
+    params: FitParams,
+    seed_offset: int = 0,
+    center_hint: tuple[float, float] | None = None,
+) -> StemFit:
     """Fit one stem (see :func:`_fit_stem`) and apply ``params.dbh_offset``."""
-    sf = _fit_stem(points, params, seed_offset)
+    sf = _fit_stem(points, params, seed_offset, center_hint)
     off = params.dbh_offset
     if off:
         sf.dbh += off
@@ -1062,7 +1084,12 @@ def fit_stem(points: np.ndarray, params: FitParams, seed_offset: int = 0) -> Ste
     return sf
 
 
-def _fit_stem(points: np.ndarray, params: FitParams, seed_offset: int = 0) -> StemFit:
+def _fit_stem(
+    points: np.ndarray,
+    params: FitParams,
+    seed_offset: int = 0,
+    center_hint: tuple[float, float] | None = None,
+) -> StemFit:
     """
     Fit one stem and compute its DBH confidence interval.
 
@@ -1081,7 +1108,9 @@ def _fit_stem(points: np.ndarray, params: FitParams, seed_offset: int = 0) -> St
     """
     if params.full_height_taper:
         try:
-            full = _fit_window(points, params, seed_offset, taper=True, full_height=True)
+            full = _fit_window(
+                points, params, seed_offset, taper=True, full_height=True, center_hint=center_hint
+            )
         except FitError:
             if not params.complete_partial_stems:
                 raise
@@ -1091,14 +1120,19 @@ def _fit_stem(points: np.ndarray, params: FitParams, seed_offset: int = 0) -> St
                 f"fit used all {len(points)} points in the segmented height slice; "
                 "DBH is the tapered model estimate at breast height"
             )
+            if center_hint is not None:
+                full.notes.append(
+                    f"canopy peak center ({center_hint[0]:.2f}, {center_hint[1]:.2f} m) "
+                    "seeded the stem fit; lower returns refined the center"
+                )
             return full
 
     if not params.complete_partial_stems:
-        return _fit_window(points, params, seed_offset)
+        return _fit_window(points, params, seed_offset, center_hint=center_hint)
 
     base, base_error = None, None
     try:
-        base = _fit_window(points, params, seed_offset)
+        base = _fit_window(points, params, seed_offset, center_hint=center_hint)
     except FitError as exc:
         base_error = exc
     if base is not None and base.arc_coverage >= params.min_arc_coverage:
@@ -1119,7 +1153,7 @@ def _fit_stem(points: np.ndarray, params: FitParams, seed_offset: int = 0) -> St
         if len(band_points(np.asarray(points, dtype=float), wide)) <= 1.1 * n_base:
             continue  # the extra height holds no new points (e.g. above the segmented slice)
         try:
-            cand = _fit_window(points, wide, seed_offset, taper=True)
+            cand = _fit_window(points, wide, seed_offset, taper=True, center_hint=center_hint)
         except FitError:
             continue
         if cand.inlier_ratio < params.min_inlier_ratio or cand.dbh_method == VISIBLE_WIDTH:

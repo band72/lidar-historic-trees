@@ -736,6 +736,7 @@ def process_cloud(
     sp: SegmentParams,
     fp: FitParams,
     keep_points: bool = False,
+    center_hints: np.ndarray | None = None,
 ) -> list[TreeRecord]:
     """
     The per-cloud stages: ground, height normalization, tree segmentation and the fit, with the
@@ -751,7 +752,10 @@ def process_cloud(
         raise StageError("segment", "no tree instances found; check segment.k / segment.beta / min_z")
     overhead = OverheadIndex(normalized, non_ground[:, 2]) if fp.reject_roof_posts else None
     del normalized
-    return fit_trees(trees, ground, fp, gp, keep_points=keep_points, overhead=overhead)
+    return fit_trees(
+        trees, ground, fp, gp, keep_points=keep_points, overhead=overhead,
+        center_hints=center_hints,
+    )
 
 
 def column_check(top: float, crown_share: float, dbh: float, fp: FitParams) -> tuple[str, str]:
@@ -803,6 +807,7 @@ def fit_trees(
     keep_points: bool = True,
     overhead: OverheadIndex | None = None,
     workers: int | None = None,
+    center_hints: np.ndarray | None = None,
 ) -> list[TreeRecord]:
     """
     Fit every tree. One tree failing never aborts the run: its record gets
@@ -825,6 +830,16 @@ def fit_trees(
     parents: dict[int, int] = {}
     if fit.split_stems:
         trees, parents = split_multi_stem(trees, fit)
+    hints = np.asarray(center_hints, dtype=float) if center_hints is not None else np.empty((0, 2))
+    if hints.ndim != 2 or hints.shape[1] != 2:
+        raise ValueError(f"center_hints must have shape (N, 2), got {hints.shape}")
+    hint_for: dict[int, tuple[float, float] | None] = {}
+    if len(hints):
+        for tid, pts in trees.items():
+            center = np.median(pts[:, :2], axis=0)
+            nearest = int(np.argmin(np.sum((hints - center) ** 2, axis=1)))
+            if np.linalg.norm(hints[nearest] - center) <= 5.0:
+                hint_for[tid] = tuple(float(v) for v in hints[nearest])
     records: list[TreeRecord] = []
     t0 = time.perf_counter()
     n = len(trees)
@@ -833,7 +848,7 @@ def fit_trees(
     def _fit(item):
         tid, pts = item
         try:
-            return fit_stem(pts, fit, seed_offset=tid), ""
+            return fit_stem(pts, fit, seed_offset=tid, center_hint=hint_for.get(tid)), ""
         except FitError as exc:
             return None, str(exc)
         except Exception as exc:  # unexpected numeric failure: log with traceback, keep going
@@ -929,7 +944,9 @@ def fit_trees(
                     shifted = pts.copy()
                     shifted[:, 2] += off  # shift from biased gz to local 3 m L1 plane (gz - off)
                     try:
-                        sf_corr = fit_stem(shifted, fit, seed_offset=tid)
+                        sf_corr = fit_stem(
+                            shifted, fit, seed_offset=tid, center_hint=hint_for.get(tid)
+                        )
                         sf = sf_corr
                         rec.ground_z = gz - off
                         rec.bh_elevation = rec.ground_z + fit.breast_height

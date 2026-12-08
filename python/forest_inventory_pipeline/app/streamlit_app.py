@@ -209,6 +209,17 @@ def run_segmentation(
     )
 
 
+def canopy_peak_centers(trees: dict[int, np.ndarray]) -> np.ndarray:
+    """Robust XY centers from each canopy candidate's highest 2% of returns."""
+    centers = []
+    for points in trees.values():
+        if len(points) == 0:
+            continue
+        peak = points[:, 2] >= np.percentile(points[:, 2], 98)
+        centers.append(np.median(points[peak, :2], axis=0))
+    return np.asarray(centers, dtype=float).reshape(-1, 2)
+
+
 def run_tiled_canopy_screen(
     inputs, gp: inv.GroundParams, sp: inv.SegmentParams, progress,
     *, units: str = "auto", tile_size: float = 200.0, overlap: float = 20.0,
@@ -268,7 +279,8 @@ def run_tiled_canopy_screen(
         # its canopy-point median, avoiding duplicate results from neighbouring buffers.
         x0, y0, x1, y1 = tile.core
         for points in tile_seg["trees"].values():
-            x, y = np.median(points[:, :2], axis=0)
+            peak = points[:, 2] >= np.percentile(points[:, 2], 98)
+            x, y = np.median(points[peak, :2], axis=0)
             owns_x = (tile.col == 0 or x >= x0) and (tile.last_col or x < x1)
             owns_y = (tile.row == 0 or y >= y0) and (tile.last_row or y < y1)
             if owns_x and owns_y:
@@ -284,7 +296,10 @@ def run_tiled_canopy_screen(
     if candidates:
         from scipy.spatial import cKDTree
 
-        centers = np.asarray([np.median(points[:, :2], axis=0) for _, points in candidates])
+        centers = np.asarray([
+            np.median(points[points[:, 2] >= np.percentile(points[:, 2], 98), :2], axis=0)
+            for _, points in candidates
+        ])
         center_tree = cKDTree(centers)
         selected: list[int] = []
         selected_set: set[int] = set()
@@ -317,7 +332,7 @@ def run_tiled_stem_inventory(
     inputs, gp: inv.GroundParams, sp: inv.SegmentParams, fp: FitParams, progress,
     *, units: str = "auto", tile_size: float = 200.0, overlap: float = 20.0,
     reader_options: dict | None = None, progress_offset: float = 0.0,
-    progress_scale: float = 1.0,
+    progress_scale: float = 1.0, center_hints: np.ndarray | None = None,
 ) -> dict:
     """Fit and merge stem records from overlapping LAS/LAZ tiles."""
     from forest_inventory_pipeline import tiling
@@ -343,6 +358,7 @@ def run_tiled_stem_inventory(
         units=units,
         reader_options=reader_options or {},
         keep_points=True,
+        center_hints=center_hints,
         progress=StemProgress().progress,
     )
 
@@ -369,7 +385,9 @@ def run_tiled_stem_inventory(
     )
 
 
-def run_stem_inventory_cloud(cloud, gp: inv.GroundParams, fp: FitParams) -> list:
+def run_stem_inventory_cloud(
+    cloud, gp: inv.GroundParams, fp: FitParams, center_hints: np.ndarray | None = None
+) -> list:
     """Run a separate 1–4 m stem segmentation and DBH fit on a loaded crop."""
     return inv.process_cloud(
         cloud.xyz,
@@ -378,6 +396,7 @@ def run_stem_inventory_cloud(cloud, gp: inv.GroundParams, fp: FitParams) -> list
         inv.SegmentParams(),
         fp,
         keep_points=True,
+        center_hints=center_hints,
     )
 
 
@@ -999,8 +1018,8 @@ def canopy_screen_panel(seg: dict) -> None:
     for tid, points in sorted(seg["trees"].items()):
         rows.append({
             "candidate": tid,
-            "x": float(np.median(points[:, 0])),
-            "y": float(np.median(points[:, 1])),
+            "x": float(np.median(points[points[:, 2] >= np.percentile(points[:, 2], 98), 0])),
+            "y": float(np.median(points[points[:, 2] >= np.percentile(points[:, 2], 98), 1])),
             "top_height_m": float(np.percentile(points[:, 2], 95)),
             "points": len(points),
         })
@@ -1118,7 +1137,8 @@ def _airborne_deliverables(seg: dict, gp: inv.GroundParams, sp: inv.SegmentParam
 
     canopy_rows = []
     for candidate, points in sorted(seg.get("trees", {}).items()):
-        center = np.median(points[:, :2], axis=0)
+        peak = points[:, 2] >= np.percentile(points[:, 2], 98)
+        center = np.median(points[peak, :2], axis=0)
         canopy_rows.append({
             "candidate": candidate,
             f"x_{U.unit}": float(U.L(center[0])),
@@ -1986,11 +2006,12 @@ def main():
                         )
                         if include_stems and fp is not None:
                             try:
+                                peak_centers = canopy_peak_centers(seg.get("trees", {}))
                                 stem = run_tiled_stem_inventory(
                                     inputs, gp, inv.SegmentParams(), fp, progress,
                                     units=cloud_units, tile_size=tile_size, overlap=tile_overlap,
                                     reader_options=reader_opts, progress_offset=0.5,
-                                    progress_scale=0.5,
+                                    progress_scale=0.5, center_hints=peak_centers,
                                 )
                                 seg["stem_records"] = stem["tiled_records"]
                                 seg["stem_tile_summaries"] = stem["tile_summaries"]
@@ -2027,7 +2048,10 @@ def main():
                     if mode == "airborne_screen" and include_stems and fp is not None:
                         try:
                             progress.progress(0.5, "stem segmentation and DBH fitting…")
-                            seg["stem_records"] = run_stem_inventory_cloud(cloud, gp, fp)
+                            peak_centers = canopy_peak_centers(seg.get("trees", {}))
+                            seg["stem_records"] = run_stem_inventory_cloud(
+                                cloud, gp, fp, center_hints=peak_centers
+                            )
                             seg["stem_fit"] = asdict(fp)
                             seg["stem_sp"] = inv.SegmentParams()
                             seg["stem_error"] = ""
