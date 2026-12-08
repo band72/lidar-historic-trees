@@ -267,7 +267,7 @@ None of the profiles changes the segmentation's cluster size beyond *Isolated Tr
 
 In the app, choose **Airborne canopy screening + DBH attempt** under *Find trees*. The canopy pass first segments candidates in the selected height range (default 5–30 m). For each candidate, it estimates a horizontal center from the highest 2 % of returns. A separate stem pass segments returns from 1–4 m above ground; canopy-height returns are excluded from the DBH fit. A canopy center within 2 m of a low-height stem cluster is used to seed the full-height tapered fit. The lower returns refine the center and estimate the radius at breast height. A distant canopy peak is not forced onto a stem cluster. Canopy and stem candidate IDs are independent and are not guaranteed to correspond one-to-one.
 
-The user profile **Airborne (relaxed stems)** enables the full-height taper fit, raises the maximum stem radius and tilt, lowers the assumed point density, and disables the trunk screen. This is an experimental recovery mode: it may produce estimates when the breast-height band is sparse, but can also fit branches or clutter. Review warning fits carefully; they are candidates for inspection, not validated DBH. On one exploratory USGS airborne crop, 9 of 11 stem candidates received estimates, all with warnings and weak trunk-surface support. That single crop is not an accuracy benchmark. Typical airborne LiDAR may still lack enough trunk returns for reliable DBH.
+The user-saved **Airborne (relaxed stems)** profile in this installation enables the full-height taper fit, raises the maximum stem radius and tilt, lowers the assumed point density, and disables the trunk screen. This is an experimental recovery mode: it may produce estimates when the breast-height band is sparse, but can also fit branches or clutter. Review warning fits carefully; they are candidates for inspection, not validated DBH. On one exploratory USGS airborne crop, 9 of 11 stem candidates received estimates, all with warnings and weak trunk-surface support. That single crop is not an accuracy benchmark. Typical airborne LiDAR may still lack enough trunk returns for reliable DBH.
 
 **Pole and shrub checks** (sidebar, under *3 · Fit stems*): a bare column seen to 4 m or more with almost nothing around it (`pole_*`), and an object under 3.6 m with a DBH of 30 cm or more (`short_*`), can each be **flagged** for review (default), **rejected**, or switched **off**. For a pine stand, set the bare-column check to flag or off: a vehicle lidar cannot tell a pole from a tall trunk whose crown is above its view.
 
@@ -763,6 +763,7 @@ fit:
   split_stems: true         # recover trees merged by segmentation
   min_arc_coverage: 0.6     # stems scanned from fewer sides than this are flagged
   complete_partial_stems: false  # true: measure flagged stems over a taller window to see more of the circle
+  full_height_taper: false  # experimental: fit all points in the segmented stem-height slice
   ovality_sd: 0.03          # assumed stem non-roundness; widens intervals of partly seen stems
 ```
 
@@ -866,7 +867,7 @@ The `plugins/` folder includes an example metric (`girth_metric.py`: stem circum
 | **Neighbouring trees merged into one** | Keep *Merged trees* on and lower the stem gap; lower `k` or `beta` |
 | **One tree split into several** | Raise `k` or `beta` |
 | **Many `failed` trees: "only N points in the breast-height band"** | Sparse stems: widen the band (`band_half_width`) or lower `min_band_points` |
-| **Airborne stem pass rejects every candidate** | In the app, choose *Airborne canopy screening + DBH attempt*, the **Airborne (relaxed stems)** site profile, and **Drone (UAV)** scanner. The full-height fit can use returns across 1–4 m when the breast-height band is sparse. Check `dbh_method` and `message`; warning fits may be unreliable, and no setting can recover trunk detail absent from the cloud |
+| **Airborne stem pass rejects every candidate** | In the app, choose *Airborne canopy screening + DBH attempt* and **Drone (UAV)**. A saved relaxed profile can enable `full_height_taper` and loosen the stem checks. The full-height fit can use returns across 1–4 m when the breast-height band is sparse. Check `dbh_method` and `message`; warning fits may be unreliable, and no setting can recover trunk detail absent from the cloud |
 | **Many `warning: low arc coverage`** | The stems were scanned from one side (less than 60 % of the circumference). Their intervals are already widened for this, but strongly oval stems can still be off by more: see [Stems that are only partly visible](#stems-that-are-only-partly-visible). Scan from more positions |
 | **Half the trunk is missing in the scan** | It is measured, flagged `warning` and given a wider interval. If the scanner moved, `--complete-partial` can complete it from other heights; see [Stems that are only partly visible](#stems-that-are-only-partly-visible) |
 | **Results are off by about 3.3×** | The cloud is in feet: use `--units ft` (or `us_ft`), or set *Point cloud units* in the app |
