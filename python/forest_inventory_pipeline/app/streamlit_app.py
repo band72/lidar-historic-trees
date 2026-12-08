@@ -36,11 +36,9 @@ from forest_inventory_pipeline.plugins import load_plugins, registry
 from forest_inventory_pipeline.records import (
     STATUS_ADDED,
     STATUS_FAILED,
-    STATUS_OK,
-    STATUS_WARNING,
 )
 from forest_inventory_pipeline.synthetic import make_plot
-from forest_inventory_pipeline.traits.dbh.robust_fit import FitParams, band_points, residuals
+from forest_inventory_pipeline.traits.dbh.robust_fit import FitParams
 from forest_inventory_pipeline.units import (
     LABELS,
     to_metres,
@@ -50,14 +48,19 @@ from forest_inventory_pipeline.utils import logger
 from forest_inventory_pipeline.app.file_browser import browse, load_prefs, save_pref
 from forest_inventory_pipeline.app.geo_panels import drive_panel, georef_panel
 from forest_inventory_pipeline.app.profile_panel import profile_save_panel, sidebar_profile
+from forest_inventory_pipeline.app.results_view import (
+    records_frame,
+    to_display,
+    match_truth,
+    summary_row,
+    plot_map,
+    plot_dbh_ci,
+    plot_tree_slice,
+    plot_tree_3d,
+)
 from forest_inventory_pipeline.app.styles import (
-    CATEGORY_STYLE,
-    NOT_MEASURED,
-    SERIES_ESTIMATE,
-    SERIES_TRUTH,
     STATUS_STYLE,
     DisplayUnits,
-    map_category,
 )
 
 
@@ -1234,319 +1237,6 @@ def airborne_results_save_panel(seg: dict, gp: inv.GroundParams, sp: inv.Segment
                 _fail("Saving airborne results", exc)
 
 
-def records_frame(records) -> pd.DataFrame:
-    df = pd.DataFrame([r.to_row() for r in records])
-    if df.empty:
-        return df
-    for c in ("dbh", "ci_low", "ci_high", "dbh_se"):
-        df[c + "_d"] = U.D(df[c])
-    return df
-
-
-def to_display(df: pd.DataFrame) -> pd.DataFrame:
-    """Scale coordinates/elevations from metres to the display unit (after truth matching)."""
-    df = df.copy()
-    for c in ("x", "y", "ground_z", "bh_elevation", "true_ground_z"):
-        if c in df:
-            df[c] = U.L(df[c])
-    return df
-
-
-def match_truth(df: pd.DataFrame, truth: list[dict] | None) -> pd.DataFrame:
-    if not truth or df.empty:
-        return df
-    T = np.array([[t["x"], t["y"], t["dbh"], t["ground_z"]] for t in truth])
-    d = np.hypot(
-        T[:, 0][None] - df["x"].to_numpy()[:, None], T[:, 1][None] - df["y"].to_numpy()[:, None]
-    )
-    j = d.argmin(1)
-    ok = d[np.arange(len(df)), j] < 0.5
-    df = df.copy()
-    df["true_dbh_d"] = np.where(ok, U.D(T[j, 2]), np.nan)
-    df["true_ground_z"] = np.where(ok, T[j, 3], np.nan)
-    df["covered"] = (df["true_dbh_d"] >= df["ci_low_d"]) & (df["true_dbh_d"] <= df["ci_high_d"])
-    return df
-
-
-def summary_row(df: pd.DataFrame, extent: np.ndarray, truth):
-    fitted = df[~df.status.isin(NOT_MEASURED)]
-    area_ha = max(extent[0] * extent[1], 1e-9) / 10_000
-    ba = float(np.sum(np.pi * (fitted.dbh / 2) ** 2))
-    cols = st.columns(5 if truth else 4)
-    cols[0].metric(
-        "Trees fitted",
-        f"{len(fitted)} / {len(df)}",
-        help=f"{(df.status == STATUS_OK).sum()} ok, {(df.status == STATUS_WARNING).sum()} with warnings, {(df.status == STATUS_FAILED).sum()} failed",
-    )
-    cols[1].metric("Mean DBH", f"{fitted.dbh_d.mean():.1f} {U.dl}" if len(fitted) else "—")
-    cols[2].metric(
-        "Basal area",
-        f"{U.BA(ba / area_ha):.1f} {U.al}",
-        help=f"{ba:.2f} m² over the {area_ha:.2f} ha bounding box",
-    )
-    cols[3].metric(
-        "Median CI width",
-        f"±{(fitted.ci_high_d - fitted.ci_low_d).median() / 2:.2f} {U.dl}" if len(fitted) else "—",
-    )
-    if truth:
-        m = fitted.dropna(subset=["true_dbh_d"])
-        if len(m):
-            rmse = float(np.sqrt(np.mean((m.dbh_d - m.true_dbh_d) ** 2)))
-            cols[4].metric(
-                "vs truth",
-                f"RMSE {rmse:.2f} {U.dl}",
-                f"CI coverage {m.covered.mean():.0%}",
-                delta_color="off",
-                help=f"{len(m)} of {len(truth)} true trees matched",
-            )
-
-
-def _status_legend_traces(fig, df, x, y, sizes=None, hover=None):
-    cat = map_category(df)
-    for key, style in CATEGORY_STYLE.items():
-        sub = df[cat == key]
-        if sub.empty:
-            continue
-        fig.add_trace(
-            go.Scatter(
-                x=sub[x],
-                y=sub[y],
-                mode="markers",
-                name=style["label"],
-                marker=dict(
-                    color=style["color"],
-                    symbol=style["symbol"],
-                    size=sizes(sub) if sizes else 10,
-                    line=dict(width=2, color="rgba(252,252,251,0.9)"),
-                    sizemode="diameter",
-                ),
-                customdata=sub[["tree_id"]].to_numpy(),
-                hovertemplate=hover(sub) if hover else None,
-                text=sub["hover"] if "hover" in sub else None,
-            )
-        )
-
-
-def plot_map(df: pd.DataFrame, truth):
-    fig = go.Figure()
-    d = df.copy()
-    d["hover"] = [
-        f"<b>Tree {r.tree_id}</b> · {STATUS_STYLE[r.status]['label']}<br>"
-        + (
-            f"DBH {r.dbh_d:.1f} {U.dl} [{r.ci_low_d:.1f}–{r.ci_high_d:.1f}]<br>"
-            if r.status not in NOT_MEASURED
-            else f"{r.message}<br>"
-        )
-        + f"x {r.x:.2f} · y {r.y:.2f}<br>ground {r.ground_z:.2f} {U.ul} · DBH plane {r.bh_elevation:.2f} {U.ul}"
-        + (f"<br>{r.message}" if r.status == STATUS_WARNING else "")
-        for r in d.itertuples()
-    ]
-    _status_legend_traces(
-        fig,
-        d,
-        "x",
-        "y",
-        sizes=lambda s: np.clip(np.nan_to_num(s.dbh * 40, nan=8), 8, 40),
-        hover=lambda s: "%{text}<extra></extra>",
-    )
-    if truth:
-        T = pd.DataFrame(truth)
-        fig.add_trace(
-            go.Scatter(
-                x=U.L(T.x),
-                y=U.L(T.y),
-                mode="markers",
-                name="true stem (demo)",
-                marker=dict(
-                    symbol="circle-open",
-                    size=np.clip(T.dbh * 40, 8, 40),
-                    color=SERIES_TRUTH,
-                    line=dict(width=2),
-                ),
-                hovertemplate=f"true DBH %{{customdata:.1f}} {U.dl}<extra></extra>",
-                customdata=U.D(T.dbh),
-            )
-        )
-    fig.update_layout(
-        height=560,
-        margin=dict(l=10, r=10, t=30, b=10),
-        legend=dict(orientation="h", y=1.06),
-        xaxis_title=f"x ({U.ul})",
-        yaxis_title=f"y ({U.ul})",
-        hovermode="closest",
-        clickmode="event+select",
-    )
-    fig.update_yaxes(scaleanchor="x", scaleratio=1)
-    return fig
-
-
-def plot_dbh_ci(df: pd.DataFrame, truth):
-    d = df[~df.status.isin(NOT_MEASURED)].sort_values("dbh_d")
-    d = d.assign(rank=np.arange(len(d)))
-    fig = go.Figure()
-    for status, style in STATUS_STYLE.items():
-        sub = d[d.status == status]
-        if sub.empty:
-            continue
-        fig.add_trace(
-            go.Scatter(
-                x=sub["rank"],
-                y=sub.dbh_d,
-                mode="markers",
-                name=style["label"],
-                marker=dict(color=style["color"], symbol=style["symbol"], size=9),
-                error_y=dict(
-                    type="data",
-                    symmetric=False,
-                    array=sub.ci_high_d - sub.dbh_d,
-                    arrayminus=sub.dbh_d - sub.ci_low_d,
-                    thickness=2,
-                    width=4,
-                    color=style["color"],
-                ),
-                customdata=np.c_[sub.tree_id, sub.ci_low_d, sub.ci_high_d],
-                hovertemplate=f"Tree %{{customdata[0]}}<br>DBH %{{y:.2f}} {U.dl}<br>CI %{{customdata[1]:.2f}}–%{{customdata[2]:.2f}} {U.dl}<extra></extra>",
-            )
-        )
-    if truth and "true_dbh_d" in d:
-        fig.add_trace(
-            go.Scatter(
-                x=d["rank"],
-                y=d.true_dbh_d,
-                mode="markers",
-                name="true DBH (demo)",
-                marker=dict(symbol="line-ew-open", size=14, color=SERIES_TRUTH, line=dict(width=2)),
-                hovertemplate=f"true %{{y:.2f}} {U.dl}<extra></extra>",
-            )
-        )
-    fig.update_layout(
-        height=360,
-        margin=dict(l=10, r=10, t=30, b=10),
-        legend=dict(orientation="h", y=1.1),
-        xaxis_title="trees, sorted by DBH",
-        yaxis_title=f"DBH ({U.dl})",
-        hovermode="closest",
-    )
-    fig.update_xaxes(showticklabels=False)
-    return fig
-
-
-def plot_tree_slice(rec, fp: FitParams):
-    pts = rec.points
-    band = band_points(pts, fp)
-    fig = go.Figure()
-    if rec.fitted:
-        theta = np.array(
-            [rec.x, rec.y, rec.axis[0] / rec.axis[2], rec.axis[1] / rec.axis[2], rec.dbh / 2]
-        )
-        e = residuals(theta, band, fp.breast_height)
-        inl = np.abs(e) < fp.inlier_tolerance
-    else:
-        inl = np.zeros(len(band), dtype=bool)
-    for mask, name, color in (
-        (inl, "inlier points", SERIES_ESTIMATE),
-        (~inl, "outliers / clutter", "#9a9990"),
-    ):
-        if mask.any():
-            fig.add_trace(
-                go.Scattergl(
-                    x=U.L(band[mask, 0]),
-                    y=U.L(band[mask, 1]),
-                    mode="markers",
-                    name=name,
-                    marker=dict(size=3, color=color, opacity=0.6),
-                    hoverinfo="skip",
-                )
-            )
-    if rec.fitted:
-        t = np.linspace(0, 2 * np.pi, 200)
-        for r, name, dash, width in (
-            (rec.dbh / 2, f"DBH {U.D(rec.dbh):.2f} {U.dl}", "solid", 2),
-            (rec.ci_low / 2, f"CI low {U.D(rec.ci_low):.2f}", "dash", 1.5),
-            (rec.ci_high / 2, f"CI high {U.D(rec.ci_high):.2f}", "dash", 1.5),
-        ):
-            fig.add_trace(
-                go.Scatter(
-                    x=U.L(rec.x + r * np.cos(t)),
-                    y=U.L(rec.y + r * np.sin(t)),
-                    mode="lines",
-                    name=name,
-                    line=dict(color=STATUS_STYLE[rec.status]["color"], dash=dash, width=width),
-                    hoverinfo="skip",
-                )
-            )
-    fig.update_layout(
-        height=420,
-        margin=dict(l=10, r=10, t=30, b=10),
-        legend=dict(orientation="h", y=1.12),
-        xaxis_title=f"x ({U.ul})",
-        yaxis_title=f"y ({U.ul})",
-        title=dict(text=f"Breast-height band ({len(band)} points)", font=dict(size=13)),
-    )
-    fig.update_yaxes(scaleanchor="x", scaleratio=1)
-    return fig
-
-
-def plot_tree_3d(rec, fp: FitParams, max_points: int = 15000):
-    pts = rec.points
-    if len(pts) > max_points:
-        pts = pts[np.random.default_rng(0).choice(len(pts), max_points, replace=False)]
-    in_band = np.abs(pts[:, 2] - fp.breast_height) <= fp.band_half_width
-    fig = go.Figure()
-    fig.add_trace(
-        go.Scatter3d(
-            x=U.L(pts[~in_band, 0]),
-            y=U.L(pts[~in_band, 1]),
-            z=U.L(pts[~in_band, 2]),
-            mode="markers",
-            name="tree points",
-            marker=dict(size=1.5, color="#9a9990"),
-            hoverinfo="skip",
-        )
-    )
-    fig.add_trace(
-        go.Scatter3d(
-            x=U.L(pts[in_band, 0]),
-            y=U.L(pts[in_band, 1]),
-            z=U.L(pts[in_band, 2]),
-            mode="markers",
-            name="DBH band",
-            marker=dict(size=2, color=SERIES_ESTIMATE),
-            hoverinfo="skip",
-        )
-    )
-    if rec.fitted:
-        t = np.linspace(0, 2 * np.pi, 60)
-        ax = np.array(rec.axis)
-        ref = np.array([1.0, 0, 0]) if abs(ax[0]) < 0.9 else np.array([0, 1.0, 0])
-        u1 = np.cross(ax, ref)
-        u1 /= np.linalg.norm(u1)
-        u2 = np.cross(ax, u1)
-        c0 = np.array([rec.x, rec.y, fp.breast_height])
-        for h in (-fp.band_half_width, 0.0, fp.band_half_width):
-            c = c0 + ax * (h / ax[2])
-            ring = c[None] + rec.dbh / 2 * (np.cos(t)[:, None] * u1 + np.sin(t)[:, None] * u2)
-            fig.add_trace(
-                go.Scatter3d(
-                    x=U.L(ring[:, 0]),
-                    y=U.L(ring[:, 1]),
-                    z=U.L(ring[:, 2]),
-                    mode="lines",
-                    showlegend=h == 0.0,
-                    name="fitted cylinder",
-                    line=dict(color=STATUS_STYLE[rec.status]["color"], width=5),
-                    hoverinfo="skip",
-                )
-            )
-    fig.update_layout(
-        height=420,
-        margin=dict(l=0, r=0, t=30, b=0),
-        legend=dict(orientation="h", y=1.08),
-        scene=dict(aspectmode="data", zaxis_title=f"height above ground ({U.ul})"),
-    )
-    return fig
-
-
 def export_panel(records, fp: FitParams, seg: dict, source: str):
     st.subheader("Export")
     ctx = inv.context_for(
@@ -2188,7 +1878,7 @@ def main():
             "Review changed candidates on the map before exporting."
         )
     records = inv.apply_additions(inv.apply_exclusions(records, excluded_map(seg)), added_map(seg))
-    df = to_display(match_truth(records_frame(records), seg.get("truth")))
+    df = to_display(match_truth(records_frame(records, U), seg.get("truth"), U), U)
     if df.empty:
         st.warning("No trees to show.")
         return
@@ -2218,7 +1908,7 @@ def main():
                 "rejection reasons below and inspect several candidate point clusters before "
                 "changing fitting limits."
             )
-    summary_row(df, seg["extent"], seg.get("truth"))
+    summary_row(df, seg["extent"], seg.get("truth"), U)
     rejection_panel(records)
 
     save_panel(records, fp, seg)
@@ -2233,7 +1923,7 @@ def main():
                 "rejection reason; select one to inspect its points in Tree detail."
             )
         event = st.plotly_chart(
-            plot_map(df, seg.get("truth")),
+            plot_map(df, seg.get("truth"), U),
             width="stretch",
             on_select="rerun",
             key="map",
@@ -2249,7 +1939,7 @@ def main():
         except (AttributeError, KeyError, IndexError, TypeError):
             pass
         georef_panel(records, seg, U)
-        st.plotly_chart(plot_dbh_ci(df, seg.get("truth")), width="stretch", theme="streamlit")
+        st.plotly_chart(plot_dbh_ci(df, seg.get("truth"), U), width="stretch", theme="streamlit")
         st.caption(
             f"Bars are {fp.confidence:.0%} confidence intervals ({fp.ci_method}). "
             f"Segmentation: {seg['n_points']:,} processed points, "
@@ -2325,8 +2015,8 @@ def main():
         if rec.message:
             (st.error if rec.status == STATUS_FAILED else st.warning)(rec.message)
         c1, c2 = st.columns(2)
-        c1.plotly_chart(plot_tree_slice(rec, fp), width="stretch", theme="streamlit")
-        c2.plotly_chart(plot_tree_3d(rec, fp), width="stretch", theme="streamlit")
+        c1.plotly_chart(plot_tree_slice(rec, fp, U), width="stretch", theme="streamlit")
+        c2.plotly_chart(plot_tree_3d(rec, fp, U), width="stretch", theme="streamlit")
 
     with tab_table:
         exclusion_panel(records, seg)

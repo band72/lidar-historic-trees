@@ -47,8 +47,20 @@ def project_2d_then_cluster_3d(
     :returns: cloud with an instance attribute and colors colorized by instance.
     """
     qspp = QuickshiftPP(k=k, beta=beta, epsilon=epsilon, knn_algo=knn_algo, leaf_size=leaf_size)
-    cores = qspp.cluster_cores(cloud.points[:, :2])
-    instance = qspp.cluster_to_cores(cloud.points, cores)
+    points = cloud.points
+    # Lower trunks are less contaminated by crowns, which otherwise supply large dense
+    # core regions that can pull neighboring stems into one instance. Core labels are mapped
+    # back to the full point vector before assignment, preserving Quickshift++'s index contract.
+    z = points[:, 2]
+    lower = (z >= 1.0) & (z <= 2.2)
+    if int(lower.sum()) >= k + 1:
+        core_labels = qspp.cluster_cores(points[lower, :2])
+        cores = np.full(len(points), -1, dtype=np.int32)
+        cores[lower] = core_labels
+    else:
+        # Very sparse/short clouds retain the original behavior.
+        cores = qspp.cluster_cores(points[:, :2])
+    instance = qspp.cluster_to_cores(points, cores)
     # NOTE: qs currently returns -1 for noise points
     logger.info(f"point cloud has {len(np.unique(instance))} clusters")
     cluster_cloud = cloud.clone()

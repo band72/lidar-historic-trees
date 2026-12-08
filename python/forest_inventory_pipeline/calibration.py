@@ -66,6 +66,8 @@ class CalibrationResult:
     #: real: then a constant offset over-corrects small trees and under-corrects big ones
     bias_per_10cm: float = 0.0
     bias_grows_with_dbh: bool = False
+    #: empirical coverage/error by measurement support and reference DBH range
+    strata: dict[str, dict[str, float | int]] | None = None
 
 
 def read_reference_csv(path: str | Path, dbh_unit: str = "auto") -> np.ndarray:
@@ -159,6 +161,25 @@ def calibrate(
         slope = float(coef[0])
         slope_se = float(np.sqrt(np.sum(r**2) / (n - 2) / np.sum((refd - refd.mean()) ** 2)))
     grows = abs(slope) > 2 * slope_se and abs(slope * 0.1) > 0.002
+    strata: dict[str, dict[str, float | int]] = {}
+    arc = np.array([r.arc_coverage for _, r in best.values()], dtype=float)
+    groups = {
+        "arc<0.45": arc < 0.45,
+        "arc0.45-0.75": (arc >= 0.45) & (arc < 0.75),
+        "arc>=0.75": arc >= 0.75,
+        "dbh<0.20m": refd < 0.20,
+        "dbh0.20-0.40m": (refd >= 0.20) & (refd < 0.40),
+        "dbh>=0.40m": refd >= 0.40,
+    }
+    for name, mask in groups.items():
+        if not mask.any():
+            continue
+        strata[name] = {
+            "n": int(mask.sum()),
+            "bias": float(resid[mask].mean()),
+            "rmse": float(np.sqrt(np.mean(resid[mask] ** 2))),
+            "coverage": float(np.mean((refd[mask] >= lo[mask]) & (refd[mask] <= hi[mask]))),
+        }
     return CalibrationResult(
         n_matched=len(best),
         n_reference=len(ref),
@@ -173,4 +194,5 @@ def calibrate(
         offset_capped=bool(significant and abs(want) > 0.02 + 1e-12),
         bias_per_10cm=slope * 0.1,
         bias_grows_with_dbh=bool(grows),
+        strata=strata,
     )

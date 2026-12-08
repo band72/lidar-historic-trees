@@ -97,6 +97,7 @@ fip self-test
 ```
 
 Optional extras: `app` (web interface), `las` (LAS/LAZ input), `dxf` (DXF export only), `test` (pytest). `rosbags` adds ROS bag input.
+Install the `gis` extra (`pip install -e ".[gis]"`) to enable projected GeoJSON export as WGS84 with `-E geojson.to_wgs84=true`.
 
 ### Docker
 
@@ -717,7 +718,7 @@ One feature per tree, with DBH, CI, status and metric properties, for QGIS, ArcG
 - `-E geojson.geometry=point` (default): a point at `[x, y, bh_elevation]`
 - `-E geojson.geometry=circle`: the DBH cross-section as a polygon, so stems draw to scale on a map
 
-The input's CRS is recorded (override with `-E geojson.crs=EPSG:xxxx`). Projected coordinates are written as they are, which QGIS and GDAL read correctly.
+The input's CRS is recorded (override with `-E geojson.crs=EPSG:xxxx`). Projected coordinates are written as they are for desktop GIS consumers. For RFC 7946 consumers that require WGS84 coordinates, install the `gis` extra and use `-E geojson.to_wgs84=true`; the output uses CRS84 longitude/latitude.
 
 ### `trees.laz`: segmented point cloud (`-e points`)
 

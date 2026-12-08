@@ -77,6 +77,36 @@ BYTES_PER_POINT = 220
 BYTES_PER_NEIGHBOR = 24
 
 
+def preflight_las_memory(paths, *, crop: bool = False) -> int | None:
+    """Estimate full-cloud memory from LAS headers before point arrays are allocated.
+
+    Cropped and tiled reads are excluded: a full-file point count would overstate those
+    workloads, and their actual retained point count is checked after the crop is read.
+    Returns the estimated point count when every input is LAS/LAZ, otherwise ``None``.
+    """
+    if crop:
+        return None
+    from .inventory import expand_inputs
+
+    files = expand_inputs(paths)
+    if not files or any(p.suffix.lower() not in (".las", ".laz") for p in files):
+        return None
+    try:
+        import laspy
+    except ImportError:
+        return None
+    counts = []
+    for path in files:
+        try:
+            with laspy.open(str(path)) as fh:
+                counts.append(int(fh.header.point_count))
+        except Exception as exc:
+            raise InputDataError(f"{path.name}: cannot read LAS/LAZ header: {exc}") from exc
+    total = sum(counts)
+    check_memory(total)
+    return total
+
+
 def available_memory_bytes() -> int | None:
     """Memory available to new allocations (Linux /proc/meminfo, Windows API); None if unknown."""
     import sys

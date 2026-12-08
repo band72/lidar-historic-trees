@@ -50,6 +50,7 @@ test = ["pytest", "pytest-datadir", "ezdxf>=1.1"]
 dxf = ["ezdxf>=1.1"]
 las = ["laspy[lazrs]>=2.4"]
 app = ["streamlit>=1.30", "plotly>=5.18", "pandas>=2.0", "ezdxf>=1.1"]
+gis = ["pyproj>=3.6"]
 
 [tool.scikit-build]
 wheel.packages = ["python/forest_inventory_pipeline"]

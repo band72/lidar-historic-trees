@@ -7,6 +7,14 @@
 - [x] **Ground-Offset Auto-Correction (`correct_ground_offset`)**: Added `FitParams.correct_ground_offset` to optionally re-fit stems whose `ground_offset` exceeds `ground_check_tolerance` using the local 3 m $L_1$ terrain plane.
 
 ## Remaining Recommendations (Future Work)
-- [ ] **Restrict 2D Quickshift++ Core Finding to a Lower Trunk Sub-Slice (`proj_and_cluster.py`)**: Find `cores` on a cleaner lower trunk sub-slice (e.g., `1.0–2.2 m`) and map indices back before running `cluster_to_cores()` on the full `[1.0, 4.0 m]` cloud so low crowns do not merge neighboring stems.
-- [ ] **PCA Linearity Pre-Filter Before 2D RANSAC (`robust_fit.py`)**: Down-weight non-vertical / isotropic foliage scatter using voxelized $3\times 3$ PCA covariance before running `ransac_circle()` in `_fit_once()`.
-- [ ] **Distance-Adaptive `min_surface_density` (`robust_fit.py`)**: Scale `min_surface_density` dynamically against local non-ground point density (or range from sensor trajectory) so distant trees are not rejected as sparse scatter.
+- [x] **Restrict 2D Quickshift++ Core Finding to a Lower Trunk Sub-Slice (`proj_and_cluster.py`)**: Find cores on the `1.0–2.2 m` sub-slice and map labels to the full cloud before assignment; fall back to the full slice when the lower slice is too sparse.
+- [x] **PCA-Weighted 2D RANSAC Seeds (`robust_fit.py`)**: Added an opt-in voxel-neighborhood PCA weight for seed sampling; vertical, linear neighborhoods receive more weight. Enable with `fit.pca_seed_filter: true`.
+- [x] **Distance-Adaptive `min_surface_density` (`robust_fit.py`)**: Added an opt-in local nearest-neighbor spacing adjustment with a 25% floor. Enable with `fit.adaptive_surface_density: true`.
+
+## Codebase Review Recommendations (2026-12-08)
+- [x] **Preflight LAS/LAZ Memory Before Full Reads (`guards.py`, `fip.py`)**: Full, uncropped LAS/LAZ inputs are estimated from their headers before point loading. Cropped, tiled, and non-LAS inputs still rely on later checks; preflight sizing for those paths remains future work.
+- [ ] **Validate DBH Confidence Interval Coverage on Field Data (`robust_fit.py`, `calibration.py`)**: `fip calibrate` now reports error and coverage by arc-coverage and DBH strata. Validate on held-out field measurements spanning scanners and species; suitable reference data is required for this step.
+- [ ] **Split Oversized Application and CLI Modules (`app/streamlit_app.py`, `fip.py`, `inventory.py`)**: Result tables and charts were extracted into `app/results_view.py`. Further separation of the remaining app, CLI commands, and inventory stages is still needed.
+- [x] **Offer WGS84 GeoJSON for Interoperability (`plugins/builtin/geojson_export.py`)**: Added `-E geojson.to_wgs84=true` (requires the `gis` extra and a projected CRS) for RFC 7946 CRS84 longitude/latitude output; projected export remains available.
+- [x] **Verify the Eigen Source Archive (`cpp/3rdparty/eigen/eigen.cmake`)**: Pinned the archive SHA-256 in CMake FetchContent.
+- [x] **Include Python 3.11 in CI (`.github/workflows/ci.yml`)**: Added Python 3.11 to the Linux test matrix.

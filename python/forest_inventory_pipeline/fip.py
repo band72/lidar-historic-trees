@@ -460,6 +460,8 @@ def inventory(
                 cloud = inv.load_cloud(inputs, reader=reader, units=req_unit, keep_noise=keep_noise,
                                        check_frames=not same_frame, **reader_opts)
         else:
+            if not no_memory_check:
+                inv.preflight_las_memory(inputs, crop=crop is not None)
             cloud = inv.load_cloud(inputs, reader=reader, units=req_unit, crop=crop, keep_noise=keep_noise,
                                    check_frames=not same_frame, **reader_opts)
             if not no_memory_check:
@@ -649,6 +651,7 @@ def calibrate(
                     ground_z=f("ground_z"), breast_height=f("breast_height"), bh_elevation=f("bh_elevation"),
                     n_points=int(row.get("n_points") or 0), dbh=f("dbh"), dbh_se=se,
                     ci_low=f("ci_low"), ci_high=f("ci_high"),
+                    arc_coverage=f("arc_coverage", conv=False),
                 ))
         with reference_csv.open(newline="", encoding="utf-8-sig") as fh:
             ref_cols = {c.strip().lower() for c in (_csv.DictReader(fh).fieldnames or [])}
@@ -670,6 +673,11 @@ def calibrate(
         f"matched {res.n_matched}/{res.n_reference} reference trees: bias {res.bias * 100:+.2f} cm, "
         f"RMSE {res.rmse * 100:.2f} cm, CI coverage {res.coverage:.0%}"
     )
+    for name, metrics in (res.strata or {}).items():
+        logger.info(
+            f"  {name}: n={metrics['n']}, bias={metrics['bias'] * 100:+.2f} cm, "
+            f"RMSE={metrics['rmse'] * 100:.2f} cm, coverage={metrics['coverage']:.0%}"
+        )
     from .units import SHORT, from_metres
 
     sd_cli = float(from_metres(res.model_sd, csv_unit))

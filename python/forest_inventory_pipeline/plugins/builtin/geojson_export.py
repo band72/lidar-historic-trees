@@ -15,6 +15,7 @@ import math
 from pathlib import Path
 from typing import Any, Sequence
 
+from ...errors import ExportError
 from ...records import TreeRecord
 from ...units import from_metres
 from ...utils import logger
@@ -62,6 +63,11 @@ class GeoJsonExporter(Exporter):
             choices=("point", "circle"),
         ),
         OptionSpec("crs", "", "CRS to record, e.g. EPSG:25832 (empty = from the input file)"),
+        OptionSpec(
+            "to_wgs84",
+            False,
+            "transform projected input coordinates to WGS84 for RFC 7946 consumers (needs pyproj and a known CRS)",
+        ),
         OptionSpec("include_failed", False, "include trees that could not be fitted (points only)"),
         OptionSpec("circle_vertices", 36, "polygon vertices per DBH circle", min=8, max=360),
         UNITS_OPTION,
@@ -73,6 +79,35 @@ class GeoJsonExporter(Exporter):
         opts = self.resolve_options(options)
         unit = output_unit(opts, context)
         crs = opts["crs"] or context.crs
+        transformer = None
+        if opts["to_wgs84"]:
+            if not crs:
+                raise ExportError("geojson.to_wgs84 needs a known input CRS (LAS header or --crs)")
+            try:
+                from pyproj import CRS, Transformer
+
+                source_crs = CRS.from_user_input(crs)
+                if not source_crs.is_projected:
+                    raise ExportError("geojson.to_wgs84 needs a projected input CRS")
+                axis = source_crs.axis_info
+                factor = axis[0].unit_conversion_factor if axis else 1.0
+                if not factor or not math.isfinite(factor):
+                    factor = 1.0
+                transformer = (Transformer.from_crs(source_crs, "EPSG:4326", always_xy=True), factor)
+            except ImportError as exc:
+                raise ExportError("geojson.to_wgs84 needs pyproj: pip install 'forest_inventory_pipeline[gis]'") from exc
+            except ExportError:
+                raise
+            except Exception as exc:
+                raise ExportError(f"cannot transform CRS {crs!r} to WGS84: {exc}") from exc
+
+        def geo_xy(x_m: float, y_m: float) -> tuple[float, float]:
+            if transformer is None:
+                return float(from_metres(x_m, unit)), float(from_metres(y_m, unit))
+            tf, factor = transformer
+            lon, lat = tf.transform(x_m / factor, y_m / factor)
+            return float(lon), float(lat)
+
         features = []
         for t in trees:
             if opts["geometry"] == "circle":
@@ -83,14 +118,20 @@ class GeoJsonExporter(Exporter):
             row = t.to_row(unit)
             props = {k: _num(row.get(k)) for k in _PROPS}
             props.update({k: _num(v) for k, v in t.extra.items()})
-            x, y, z = row["x"], row["y"], row["bh_elevation"]
+            x, y = geo_xy(t.x, t.y)
+            z = t.bh_elevation if transformer is not None else row["bh_elevation"]
             if opts["geometry"] == "point":
                 geom = {"type": "Point", "coordinates": [x, y, _num(z)]}
             else:
-                r = float(from_metres(t.dbh / 2, unit))
+                r = (
+                    float(t.dbh / 2 / transformer[1])
+                    if transformer is not None
+                    else float(from_metres(t.dbh / 2, unit))
+                )
                 n = int(opts["circle_vertices"])
                 ring = [
-                    [x + r * math.cos(2 * math.pi * i / n), y + r * math.sin(2 * math.pi * i / n)]
+                    list(geo_xy(t.x + t.dbh / 2 * math.cos(2 * math.pi * i / n),
+                                t.y + t.dbh / 2 * math.sin(2 * math.pi * i / n)))
                     for i in range(n)
                 ]
                 ring.append(ring[0])
@@ -99,7 +140,7 @@ class GeoJsonExporter(Exporter):
                 {"type": "Feature", "id": t.tree_id, "geometry": geom, "properties": props}
             )
         doc: dict[str, Any] = {"type": "FeatureCollection", "features": features}
-        if crs:
+        if crs and transformer is None:
             name = (
                 crs
                 if not crs.upper().startswith("EPSG:")

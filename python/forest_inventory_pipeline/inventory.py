@@ -50,6 +50,7 @@ from .guards import (  # noqa: F401  (part of this module's interface)
     check_knn_memory,
     check_memory,
     peak_memory_bytes,
+    preflight_las_memory,
     separate_frames,
 )
 from .rejections import REJECTION_REASONS, rejection_summary  # noqa: F401

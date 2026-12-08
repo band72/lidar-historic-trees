@@ -128,6 +128,10 @@ class FitParams:
     #: inlier_tolerance). Sparse scatter fitted with a big circle falls far below; depends on
     #: the scanner and distance: lower it for sparse data (e.g. 150 for UAV or distant TLS).
     min_surface_density: float = 600.0
+    #: adapt the density threshold downward for sparse/distant clusters, with a 25% floor
+    adaptive_surface_density: bool = False
+    #: bias RANSAC seed sampling toward locally vertical, linear point neighborhoods
+    pca_seed_filter: bool = False
     #: at least this share of breast-height points must lie on the fitted surface
     min_trunk_inlier_ratio: float = 0.2
     #: below this share of the circumference seen, the visible arc is too short to fix the
@@ -185,6 +189,7 @@ class FitParams:
                 raise ParameterError(msg)
 
         require(isinstance(self.full_height_taper, bool), "full_height_taper must be boolean")
+        require(isinstance(self.pca_seed_filter, bool), "pca_seed_filter must be boolean")
 
         require(
             0.1 <= self.breast_height <= 5.0,
@@ -265,6 +270,7 @@ class FitParams:
         require(0.0 <= self.min_stem_continuity <= 1.0, "min_stem_continuity must be in [0, 1]")
         require(0.0 <= self.max_interior_fraction <= 1.0, "max_interior_fraction must be in [0, 1]")
         require(self.min_surface_density >= 0.0, "min_surface_density must be >= 0")
+        require(isinstance(self.adaptive_surface_density, bool), "adaptive_surface_density must be boolean")
         require(
             0.0 <= self.min_trunk_inlier_ratio <= 1.0, "min_trunk_inlier_ratio must be in [0, 1]"
         )
@@ -424,6 +430,7 @@ def ransac_circle(
     max_radius: float,
     rng: np.random.Generator,
     chunk: int = 4096,
+    sampling_weights: np.ndarray | None = None,
 ) -> tuple[np.ndarray, int]:
     """Best horizontal circle (cx, cy, r) by 3-point RANSAC in XY, and its inlier count."""
     xy = points[:, :2]
@@ -437,8 +444,12 @@ def ransac_circle(
         remaining -= m
         idx = (
             np.stack([rng.choice(n, size=3, replace=False) for _ in range(m)])
-            if n < 8
-            else rng.integers(0, n, size=(m, 3))
+            if n < 8 and sampling_weights is None
+            else (
+                rng.integers(0, n, size=(m, 3))
+                if sampling_weights is None
+                else rng.choice(n, size=(m, 3), p=sampling_weights)
+            )
         )
         p1, p2, p3 = xy[idx[:, 0]], xy[idx[:, 1]], xy[idx[:, 2]]
         # circumcircle via perpendicular bisectors
@@ -473,6 +484,38 @@ def ransac_circle(
     if best is None:
         raise FitError(f"RANSAC found no circle with radius in [{min_radius}, {max_radius}] m")
     return best, best_count
+
+
+def _vertical_pca_weights(points: np.ndarray) -> np.ndarray:
+    """Point weights from voxel-neighbourhood PCA: vertical, linear patches score highest."""
+    from scipy.spatial import cKDTree
+
+    pts = np.asarray(points, dtype=float)
+    cell = 0.12
+    keys = np.floor(pts / cell).astype(np.int64)
+    _, inverse = np.unique(keys, axis=0, return_inverse=True)
+    inverse = inverse.ravel()
+    centers = np.column_stack(
+        [np.bincount(inverse, weights=pts[:, axis]) / np.bincount(inverse) for axis in range(3)]
+    )
+    tree = cKDTree(centers)
+    scores = np.zeros(len(centers), dtype=float)
+    for i, neighbors in enumerate(tree.query_ball_point(centers, r=0.28)):
+        if len(neighbors) < 5:
+            continue
+        q = centers[neighbors]
+        cov = np.cov(q, rowvar=False)
+        vals, vecs = np.linalg.eigh(cov)
+        total = float(vals.sum())
+        if total <= 1e-12:
+            continue
+        linearity = max(0.0, float(vals[-1] - vals[-2])) / total
+        verticality = float(vecs[2, -1] ** 2)
+        scores[i] = linearity * verticality
+    # Keep non-zero probability for unusual stem geometry and small samples.
+    point_scores = scores[inverse]
+    weights = 0.2 + point_scores
+    return weights / weights.sum()
 
 
 # --------------------------------------------------------------------------- refinement
@@ -669,6 +712,7 @@ def _fit_once(
     center_hint: tuple[float, float] | None = None,
 ) -> tuple[np.ndarray, bool]:
     if center_hint is None:
+        weights = _vertical_pca_weights(band) if params.pca_seed_filter and len(band) >= 30 else None
         circle, _ = ransac_circle(
             band,
             iterations=params.ransac_iterations,
@@ -676,6 +720,7 @@ def _fit_once(
             min_radius=params.min_radius,
             max_radius=params.max_radius,
             rng=rng,
+            sampling_weights=weights,
         )
     else:
         # A canopy peak can seed sparse lower returns; the stem fit still refines the center.
@@ -943,13 +988,22 @@ def _fit_window(
 
     seen_area = max(coverage, 0.05) * np.pi * 2.0 * r * 2.0 * params.band_half_width
     surface_density = float(inlier.sum()) / seen_area
+    density_threshold = params.min_surface_density
+    if params.adaptive_surface_density and len(band) >= 3 and density_threshold > 0:
+        from scipy.spatial import cKDTree
+
+        spacing = cKDTree(band[:, :3]).query(band[:, :3], k=2, workers=1)[0][:, 1]
+        spacing = spacing[np.isfinite(spacing) & (spacing > 1e-6)]
+        if len(spacing):
+            local_density = 1.0 / float(np.median(spacing)) ** 2
+            density_threshold = max(0.25 * density_threshold, min(density_threshold, local_density))
     undetermined = ""
     if params.reject_non_stems:
         problems = []
-        if surface_density < params.min_surface_density:
+        if surface_density < density_threshold:
             problems.append(
                 f"only {surface_density:.0f} points per m^2 on the seen trunk surface "
-                f"(need {params.min_surface_density:g}; sparse scatter?)"
+                f"(need {density_threshold:g}; sparse scatter?)"
             )
         if inlier_ratio < params.min_trunk_inlier_ratio:
             problems.append(
