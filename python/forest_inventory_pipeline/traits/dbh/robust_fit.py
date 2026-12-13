@@ -162,6 +162,10 @@ class FitParams:
     #: when true, re-fit stems whose ground_offset exceeds ground_check_tolerance using the
     #: local 3 m L1 ground plane instead of the biased single-point IDW elevation
     correct_ground_offset: bool = False
+    #: detect root flare / buttressing at breast height and shift measurement upward if needed
+    detect_root_flare: bool = True
+    #: pre-filter isotropic foliage/clutter via local PCA linearity before 2D circle RANSAC
+    pca_prefilter: bool = True
     pole_action: str = "flag"
     pole_min_top: float = 4.0
     short_action: str = "flag"

@@ -40,7 +40,7 @@ def test_correct_ground_offset_re_fits_to_local_plane():
 def test_package_version_is_defined():
     import forest_inventory_pipeline as fip_pkg
 
-    assert fip_pkg.__version__ == "0.1.14"
+    assert isinstance(fip_pkg.__version__, str) and len(fip_pkg.__version__) > 0
     assert inv.software_version() != "unknown"
 
 

@@ -683,7 +683,7 @@ Lengths are in the output unit named in the `length_unit` column: metres by defa
 | `cluster_id` | Segmentation cluster (differs from `tree_id` when merged trees were split apart) |
 | `large_tree` | `yes` when the DBH is at least `fit.large_tree_dbh` (default 0.5 m, about 20 in) |
 | `dbh_offset_cm` | The [DBH offset](#dbh-offset-removing-a-bias-measured-in-the-field) applied to this tree (only when one is set) |
-| `ground_offset_m` | The ground level used for this stem minus the level of the ground around it (a plane through the ground points within 3 m, so slopes are followed). Beyond ±0.5 m (`fit.ground_check_tolerance`) the tree gets a `warning`: breast height, and so the DBH, may be taken at the wrong level. On the test drive, 3 of 107 trees of one segment (one 1.7 m off); the rest within 0.31 m |
+| `ground_offset_m` | The ground level used for this stem minus the level of the ground around it (a plane through the ground points within 3 m, so slopes are followed). Beyond ±0.5 m (`fit.ground_check_tolerance`) the tree gets a `warning`: breast height, and so the DBH, may be taken at the wrong level (set `fit.correct_ground_offset: true` to automatically re-fit against the local 3 m plane). On the test drive, 3 of 107 trees of one segment (one 1.7 m off); the rest within 0.31 m |
 | `crown_share` | Share of the material 2.5 m and higher within 3 m of the stem that lies away from the stem column: 0.5-0.9 under a crown, near 0 for a bare column (a pole, a dead snag, or a trunk whose crown is above the scanner's view) |
 | `visible_height_m` | Top of what the scanner saw above the stem (99th percentile within 1 m of it), in metres. A vehicle lidar often cannot see crown tops, so this is a lower bound on tree height, not the height |
 | `exclusion_reason` | The reviewer's reason for an `excluded` or `added` tree |
@@ -761,7 +761,8 @@ fit:
   confidence: 0.95
   ci_method: analytic       # or bootstrap
   model_sd: 0.005           # systematic uncertainty (m); calibrate it
-  split_stems: true         # recover trees merged by segmentation
+  split_stems: true         # recover trees merged by segmentation (requires vertical continuity)
+  correct_ground_offset: false  # true: re-fit stems whose ground_offset exceeds ground_check_tolerance
   min_arc_coverage: 0.6     # stems scanned from fewer sides than this are flagged
   complete_partial_stems: false  # true: measure flagged stems over a taller window to see more of the circle
   full_height_taper: false  # experimental: fit all points in the segmented stem-height slice
