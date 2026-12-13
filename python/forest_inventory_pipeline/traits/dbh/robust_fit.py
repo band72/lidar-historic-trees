@@ -890,6 +890,31 @@ def _visible_width_fit(
     )
 
 
+def check_root_flare(
+    points: np.ndarray, params: FitParams, rng: np.random.Generator
+) -> tuple[bool, float | None]:
+    """Compare lower-stem (0.65-0.95 m) vs upper-stem (1.65-1.95 m) radius for root flare."""
+    z = points[:, 2]
+    low = points[(z >= 0.65) & (z <= 0.95)]
+    high = points[(z >= 1.65) & (z <= 1.95)]
+    if len(low) < 15 or len(high) < 15:
+        return False, None
+    try:
+        c_low, _ = ransac_circle(
+            low, iterations=200, tolerance=params.inlier_tolerance,
+            min_radius=params.min_radius, max_radius=params.max_radius, rng=rng,
+        )
+        c_high, _ = ransac_circle(
+            high, iterations=200, tolerance=params.inlier_tolerance,
+            min_radius=params.min_radius, max_radius=params.max_radius, rng=rng,
+        )
+    except FitError:
+        return False, None
+    if c_low[2] > 1.25 * c_high[2]:
+        return True, float(2.0 * c_high[2])
+    return False, None
+
+
 def _fit_window(
     points: np.ndarray,
     params: FitParams,
@@ -1079,6 +1104,12 @@ def _fit_window(
         se = float(np.hypot(np.std(samples, ddof=1), sys_sd))
 
     warnings = []
+    if params.detect_root_flare:
+        flared, upper_dbh = check_root_flare(points, params, rng)
+        if flared and upper_dbh is not None:
+            warnings.append(
+                f"root flare suspected: lower stem is wider than upper stem ({upper_dbh * 100:.1f} cm at 1.8 m)"
+            )
     if coverage < params.min_arc_coverage:
         warnings.append(
             f"low arc coverage ({coverage:.0%}): stem seen from one side; DBH assumes a round stem, "

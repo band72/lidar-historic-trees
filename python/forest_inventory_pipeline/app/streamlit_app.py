@@ -821,6 +821,12 @@ def sidebar_fit(mode: str = "stem_inventory") -> FitParams | None:
             help="Posts of sheds, carports and pole barns look like trunks. Above them, the "
             "material lies on one smooth roof plane; above a tree it never does.",
         )
+        corr_ground = st.toggle(
+            "Auto-correct suspect ground elevation",
+            key="f_corr_ground",
+            help="Re-fit stems whose ground level differs from the surrounding 3 m L1 terrain "
+            "plane by more than ground_check_tolerance.",
+        )
         st.slider(
             "Must reach above breast height (m)", 0.0, 5.0, step=0.1, key="f_minh",
             disabled=not trunk_check,
@@ -938,6 +944,7 @@ def sidebar_fit(mode: str = "stem_inventory") -> FitParams | None:
             complete_partial_stems=complete,
             reject_non_stems=trunk_check,
             reject_roof_posts=roof,
+            correct_ground_offset=corr_ground,
             min_top_above_breast_height=float(st.session_state["f_minh"]),
             min_stem_dominance=float(st.session_state["f_dom"]),
             min_stem_continuity=float(continuity) / 100,
@@ -2017,6 +2024,10 @@ def main():
         c1, c2 = st.columns(2)
         c1.plotly_chart(plot_tree_slice(rec, fp, U), width="stretch", theme="streamlit")
         c2.plotly_chart(plot_tree_3d(rec, fp, U), width="stretch", theme="streamlit")
+        if st.toggle("Show 3D Gaussian splats (QA/QC)", key="show_splats"):
+            from forest_inventory_pipeline.app.splats import plot_tree_splats_3d
+
+            st.plotly_chart(plot_tree_splats_3d(rec, U), width="stretch", theme="streamlit")
 
     with tab_table:
         exclusion_panel(records, seg)

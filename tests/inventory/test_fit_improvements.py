@@ -44,6 +44,19 @@ def test_package_version_is_defined():
     assert inv.software_version() != "unknown"
 
 
+def test_root_flare_is_flagged_when_lower_stem_flares():
+    from forest_inventory_pipeline.traits.dbh.robust_fit import fit_stem
+
+    rng = np.random.default_rng(7)
+    z = rng.uniform(0.5, 2.5, 4000)
+    # flared below 1.2 m (r=0.35 m), cylindrical above (r=0.18 m)
+    r = np.where(z < 1.2, 0.35, 0.18)
+    t = rng.uniform(0, 2 * np.pi, len(z))
+    pts = np.c_[r * np.cos(t), r * np.sin(t), z]
+    sf = fit_stem(pts, FitParams(detect_root_flare=True))
+    assert any("root flare suspected" in w for w in sf.warnings)
+
+
 def test_normal_ground_is_not_flagged_and_the_check_can_be_switched_off():
     r = inv.fit_trees({1: _stem()}, _ground(), FitParams())[0]
     assert "ground under" not in r.message and abs(r.extra["ground_offset_m"]) < 0.1
@@ -64,7 +77,7 @@ def test_parallel_fitting_gives_the_same_trees():
     ground, ng = inv.segment_ground(plot.points, gp)
     pts, lab = inv.segment_trees(inv.normalize_heights(ground, ng, gp), sp)
     trees = inv.group_trees(pts, lab, sp.min_tree_points)
-    key = lambda recs: [(r.tree_id, r.status, round(r.dbh, 9), r.message) for r in recs]  # noqa: E731
+    key = lambda recs: [(r.tree_id, r.status, None if np.isnan(r.dbh) else round(r.dbh, 9), r.message) for r in recs]  # noqa: E731
     one = inv.fit_trees(trees, ground, fp, gp, workers=1)
     many = inv.fit_trees(trees, ground, fp, gp, workers=4)
     assert key(one) == key(many) and len(one) >= 10

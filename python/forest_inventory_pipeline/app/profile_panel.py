@@ -34,6 +34,7 @@ PROFILE_WIDGETS: dict[str, tuple[str, str, Callable]] = {
     "f_ovality": ("fit", "ovality_sd", lambda v: round(v * 100, 2)),
     "f_trunk": ("fit", "reject_non_stems", bool),
     "f_roof": ("fit", "reject_roof_posts", bool),
+    "f_corr_ground": ("fit", "correct_ground_offset", bool),
     "f_minh": ("fit", "min_top_above_breast_height", lambda v: round(float(v), 2)),
     "f_dom": ("fit", "min_stem_dominance", lambda v: round(float(v), 2)),
     "f_interior": ("fit", "max_interior_fraction", lambda v: round(float(v), 2)),
