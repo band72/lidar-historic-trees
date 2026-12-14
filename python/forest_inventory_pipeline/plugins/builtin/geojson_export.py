@@ -123,11 +123,6 @@ class GeoJsonExporter(Exporter):
             if opts["geometry"] == "point":
                 geom = {"type": "Point", "coordinates": [x, y, _num(z)]}
             else:
-                r = (
-                    float(t.dbh / 2 / transformer[1])
-                    if transformer is not None
-                    else float(from_metres(t.dbh / 2, unit))
-                )
                 n = int(opts["circle_vertices"])
                 ring = [
                     list(geo_xy(t.x + t.dbh / 2 * math.cos(2 * math.pi * i / n),
