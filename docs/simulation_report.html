@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LiDAR Tree Detection Simulation</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 24px; background: #f7f9fc; color: #1f2937; }
+  h1 { margin: 0 0 6px; color: #1b4f72; }
+  .cards { display: flex; gap: 12px; flex-wrap: wrap; margin: 16px 0; }
+  .card { background: #fff; border: 1px solid #d1d5db; border-radius: 8px; padding: 12px 18px; min-width: 130px; }
+  .card .val { font-size: 24px; font-weight: 700; color: #1b4f72; }
+  .grid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 20px; align-items: start; }
+  canvas { background: #fff; border: 1px solid #d1d5db; border-radius: 8px; width: 100%; height: 440px; }
+  table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 8px; overflow: hidden; }
+  th, td { padding: 8px 10px; border-bottom: 1px solid #e5e7eb; text-align: left; font-size: 13px; }
+  th { background: #1b4f72; color: #fff; }
+  #tip { font-size: 13px; margin-top: 8px; color: #374151; min-height: 20px; }
+</style>
+</head>
+<body>
+  <h1>LiDAR Tree Detection — One-Page Simulation</h1>
+  <div>Green dashed = Ground Truth &nbsp;|&nbsp; Blue = OK &nbsp;|&nbsp; Orange = Warning &nbsp;|&nbsp; Red = Failed</div>
+  <div class="cards">
+    <div class="card"><div>Truth Trees</div><div class="val">14</div></div>
+    <div class="card"><div>Detected (Fitted)</div><div class="val">11</div></div>
+    <div class="card"><div>Matched</div><div class="val">12</div></div>
+    <div class="card"><div>Failed</div><div class="val">1</div></div>
+    <div class="card"><div>DBH RMSE</div><div class="val">11.76 cm</div></div>
+  </div>
+  <div class="grid">
+    <div>
+      <canvas id="plot" width="600" height="440"></canvas>
+      <div id="tip">Hover over a tree to inspect coordinates and DBH.</div>
+    </div>
+    <div>
+      <h3>Rejection Breakdown</h3>
+      <table><thead><tr><th>Reason</th><th>Count</th><th>Setting to Try</th></tr></thead><tbody><tr><td>too low (shrub or stump)</td><td>1</td><td>Must reach above breast height (Trunk check)</td></tr><tr><td>trunk not continuous</td><td>1</td><td>Trunk checked up to (Trunk check)</td></tr></tbody></table>
+    </div>
+  </div>
+<script>
+const truth = [{"id": 0, "x": 22.39681331101101, "y": 13.349717873305412, "ground_z": 251.39848018154217, "dbh": 0.41935346815923885, "lean_x": 0.005557369320370109, "lean_y": 0.015454456378107877}, {"id": 1, "x": 24.682143837607327, "y": 20.328936784602824, "ground_z": 251.17834534819022, "dbh": 0.1570520417733516, "lean_x": -0.012314432966392721, "lean_y": -0.033894419268664905}, {"id": 2, "x": 4.042788392966537, "y": 27.84180349419241, "ground_z": 249.3697044852916, "dbh": 0.19171451662042283, "lean_x": 0.014792309628933374, "lean_y": -0.037489796278552256}, {"id": 3, "x": 22.05077195373953, "y": 22.723736242477752, "ground_z": 250.88416591178427, "dbh": 0.1936922129484091, "lean_x": 0.006287758417808284, "lean_y": 0.06749040426430053}, {"id": 4, "x": 4.959068082239739, "y": 13.660420323180313, "ground_z": 249.6334301540254, "dbh": 0.2276346867396296, "lean_x": 0.03203587085869214, "lean_y": 0.01635680955497935}, {"id": 5, "x": 11.511546654279693, "y": 26.52265469891225, "ground_z": 249.89638873982474, "dbh": 0.34966724450643094, "lean_x": 0.028624347398496938, "lean_y": -0.015232063208665063}, {"id": 6, "x": 18.884358242177942, "y": 23.71456355831241, "ground_z": 250.55453665790594, "dbh": 0.6478305044956266, "lean_x": -0.020263499563749884, "lean_y": 0.02151408822244072}, {"id": 7, "x": 13.47218336833794, "y": 7.635445488188976, "ground_z": 250.76990431485072, "dbh": 0.6450880818677115, "lean_x": -0.010090182772235778, "lean_y": 0.029049050165325056}, {"id": 8, "x": 16.47378924942754, "y": 3.2230659148127336, "ground_z": 251.0233706012284, "dbh": 0.30651526752096836, "lean_x": -0.030602161009771714, "lean_y": 0.02685316276748488}, {"id": 9, "x": 27.708846658662388, "y": 25.614270275699337, "ground_z": 251.25203420420482, "dbh": 0.3758175118856523, "lean_x": -0.0508158993143408, "lean_y": -0.05922890192589828}, {"id": 10, "x": 22.516354420991572, "y": 6.7552451120031245, "ground_z": 251.4979410097138, "dbh": 0.5348350860722919, "lean_x": -0.004657440057388752, "lean_y": -0.009225898245229585}, {"id": 11, "x": 5.665816285823792, "y": 19.942321737546276, "ground_z": 249.491958199277, "dbh": 0.15340568768827267, "lean_x": 0.06173910672395345, "lean_y": -0.05884559027019595}, {"x": 22.0, "y": 22.0, "dbh": 0.6, "ground_z": 0.0}, {"x": 24.0, "y": 8.0, "dbh": 0.4, "ground_z": 0.0}];
+const recs = [{"id": 0, "x": 18.882, "y": 23.717, "dbh_cm": 64.7, "status": "warning", "message": "bare column to 12.9 m with almost nothing around it (11%): a pole or a dead snag? (or a tall trunk whose crown is above the scanner's view)"}, {"id": 1, "x": 5.67, "y": 19.938, "dbh_cm": 15.6, "status": "ok", "message": ""}, {"id": 2, "x": 11.379, "y": 26.622, "dbh_cm": null, "status": "failed", "message": "not trunk-like: trunk surface continuous over only 79% of the height between 1 m and the crown; only reaches 2.2 m (needs 2.3 m; low shrub or stump?)"}, {"id": 3, "x": 13.471, "y": 7.639, "dbh_cm": 64.5, "status": "warning", "message": "bare column to 13.3 m with almost nothing around it (10%): a pole or a dead snag? (or a tall trunk whose crown is above the scanner's view)"}, {"id": 4, "x": 24.682, "y": 20.327, "dbh_cm": 15.7, "status": "ok", "message": ""}, {"id": 5, "x": 22.397, "y": 13.351, "dbh_cm": 41.9, "status": "warning", "message": "low arc coverage (58%): stem seen from one side; DBH assumes a round stem, interval widened by +/-3.1 cm for possible non-roundness"}, {"id": 6, "x": 27.706, "y": 25.612, "dbh_cm": 37.5, "status": "ok", "message": ""}, {"id": 7, "x": 4.042, "y": 27.839, "dbh_cm": 18.8, "status": "warning", "message": "low arc coverage (31%): stem seen from one side; DBH assumes a round stem, interval widened by +/-2.3 cm for possible non-roundness; wide CI (27% of DBH)"}, {"id": 8, "x": 4.963, "y": 13.663, "dbh_cm": 22.9, "status": "warning", "message": "low arc coverage (37%): stem seen from one side; DBH assumes a round stem, interval widened by +/-2.6 cm for possible non-roundness"}, {"id": 9, "x": 16.471, "y": 3.226, "dbh_cm": 30.5, "status": "ok", "message": ""}, {"id": 10, "x": 22.052, "y": 22.73, "dbh_cm": 19.3, "status": "warning", "message": "low arc coverage (46%): stem seen from one side; DBH assumes a round stem, interval widened by +/-1.8 cm for possible non-roundness"}, {"id": 11, "x": 22.517, "y": 6.754, "dbh_cm": 53.6, "status": "warning", "message": "low arc coverage (42%): stem seen from one side; DBH assumes a round stem, interval widened by +/-5.5 cm for possible non-roundness"}];
+const cv = document.getElementById('plot'), ctx = cv.getContext('2d'), tip = document.getElementById('tip');
+const xs = [...truth.map(t=>t.x), ...recs.map(r=>r.x)], ys = [...truth.map(t=>t.y), ...recs.map(r=>r.y)];
+const minX = Math.min(...xs)-2, maxX = Math.max(...xs)+2, minY = Math.min(...ys)-2, maxY = Math.max(...ys)+2;
+const sx = x => 30 + (x - minX) / (maxX - minX || 1) * (cv.width - 60);
+const sy = y => cv.height - 30 - (y - minY) / (maxY - minY || 1) * (cv.height - 60);
+function draw() {
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  truth.forEach((t, i) => {
+    ctx.save(); ctx.setLineDash([4,3]); ctx.strokeStyle = '#16a34a'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(sx(t.x), sy(t.y), Math.max(6, t.dbh*18), 0, 2*Math.PI); ctx.stroke(); ctx.restore();
+  });
+  recs.forEach(r => {
+    ctx.fillStyle = r.status==='ok' ? '#2563eb' : (r.status==='warning' ? '#d97706' : '#dc2626');
+    ctx.beginPath(); ctx.arc(sx(r.x), sy(r.y), r.dbh_cm ? Math.max(4, r.dbh_cm*0.18) : 5, 0, 2*Math.PI); ctx.fill();
+  });
+}
+draw();
+cv.onmousemove = e => {
+  const rect = cv.getBoundingClientRect(), mx = (e.clientX - rect.left)*(cv.width/rect.width), my = (e.clientY - rect.top)*(cv.height/rect.height);
+  let best = null, bd = 14;
+  recs.forEach(r => { const d = Math.hypot(sx(r.x)-mx, sy(r.y)-my); if (d < bd) { bd = d; best = r; } });
+  tip.textContent = best ? `Tree ${best.id} (${best.status}): (${best.x}, ${best.y}) m · DBH: ${best.dbh_cm ?? 'N/A'} cm ${best.message ? '· ' + best.message : ''}` : 'Hover over a tree to inspect coordinates and DBH.';
+};
+</script>
+</body>
+</html>
