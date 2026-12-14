@@ -1,0 +1,985 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>LiDAR Tree Inventory — Multi-Slice Stem Tracking &amp; DBH Simulation (v5)</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: #0b1116;
+    color: #e6edf3;
+    overflow: hidden;
+    user-select: none;
+  }
+  #canvas-container { position: fixed; inset: 0; }
+  .panel {
+    position: fixed;
+    background: rgba(13, 20, 27, 0.88);
+    backdrop-filter: blur(10px);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 10px;
+    padding: 14px 16px;
+    font-size: 13px;
+    box-shadow: 0 10px 28px rgba(0,0,0,0.45);
+  }
+  #controls {
+    top: 14px;
+    left: 14px;
+    width: 315px;
+    max-height: calc(100vh - 28px);
+    overflow-y: auto;
+  }
+  #telemetry {
+    top: 14px;
+    right: 14px;
+    width: 325px;
+    max-height: calc(100vh - 28px);
+    overflow-y: auto;
+  }
+  h1 {
+    font-size: 15px;
+    font-weight: 700;
+    margin-bottom: 4px;
+    color: #58a6ff;
+  }
+  .subtitle {
+    font-size: 11.5px;
+    color: #8b949e;
+    margin-bottom: 12px;
+    line-height: 1.35;
+  }
+  .group { margin-bottom: 11px; }
+  .group label {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    font-weight: 600;
+    margin-bottom: 4px;
+    color: #c9d1d9;
+  }
+  .group label span.val { color: #58a6ff; font-variant-numeric: tabular-nums; }
+  input[type="range"] {
+    width: 100%;
+    accent-color: #3fb950;
+    cursor: pointer;
+  }
+  .checkbox-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #c9d1d9;
+    cursor: pointer;
+    margin-top: 4px;
+  }
+  .checkbox-row input { accent-color: #3fb950; cursor: pointer; }
+  .btn-row {
+    display: flex;
+    gap: 6px;
+    margin-top: 6px;
+    flex-wrap: wrap;
+  }
+  button, select {
+    background: #161b22;
+    color: #e6edf3;
+    border: 1px solid #30363d;
+    border-radius: 6px;
+    padding: 5px 9px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background 0.15s, border-color 0.15s;
+  }
+  button:hover, select:hover { border-color: #58a6ff; background: #1f2733; }
+  button.active { background: #1f6feb; border-color: #58a6ff; font-weight: 600; }
+  select { width: 100%; padding: 6px 8px; }
+  .stat-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 7px;
+    margin-top: 8px;
+  }
+  .stat-box {
+    background: rgba(255,255,255,0.04);
+    border: 1px solid rgba(255,255,255,0.07);
+    border-radius: 7px;
+    padding: 7px 9px;
+  }
+  .stat-label { font-size: 10px; color: #8b949e; text-transform: uppercase; letter-spacing: 0.4px; }
+  .stat-val { font-size: 13.5px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .good { color: #3fb950; }
+  .warn { color: #d29922; }
+  .bad { color: #f85149; }
+  .slice-section {
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid rgba(255,255,255,0.1);
+  }
+  .slice-section h2 {
+    font-size: 12px;
+    font-weight: 700;
+    color: #c9d1d9;
+    margin-bottom: 6px;
+  }
+  table.slice-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+  }
+  table.slice-table th {
+    text-align: left;
+    color: #8b949e;
+    font-weight: 600;
+    padding: 4px 4px;
+    border-bottom: 1px solid rgba(255,255,255,0.12);
+  }
+  table.slice-table td {
+    padding: 4px 4px;
+    border-bottom: 1px solid rgba(255,255,255,0.05);
+  }
+  table.slice-table tr.bh-row {
+    background: rgba(88, 166, 255, 0.14);
+    font-weight: 700;
+  }
+  .legend {
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid rgba(255,255,255,0.1);
+    font-size: 11px;
+    line-height: 1.5;
+    color: #8b949e;
+  }
+  .dot {
+    display: inline-block;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    margin-right: 6px;
+    vertical-align: middle;
+  }
+  #hint {
+    position: fixed;
+    bottom: 12px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(13, 20, 27, 0.85);
+    border: 1px solid rgba(255,255,255,0.12);
+    padding: 6px 14px;
+    border-radius: 20px;
+    font-size: 11.5px;
+    color: #8b949e;
+  }
+</style>
+</head>
+<body>
+<div id="canvas-container"></div>
+
+<div id="controls" class="panel">
+  <h1>LiDAR Tree Inventory (fip)</h1>
+  <div class="subtitle">Multi-slice RANSAC stem cross-sections, 3D lean axis &amp; DBH estimation</div>
+
+  <div class="group">
+    <label>Breast Height <span class="val" id="bh-val">1.30 m (4.27 ft)</span></label>
+    <input type="range" id="bh-slider" min="0.80" max="2.00" step="0.01" value="1.30" />
+    <div class="btn-row">
+      <button id="btn-metric" class="active">1.30 m (Metric)</button>
+      <button id="btn-us">1.37 m (4.5 ft US)</button>
+    </div>
+  </div>
+
+  <div class="group">
+    <label>Rover Scan Speed <span class="val" id="speed-val">1.0x</span></label>
+    <input type="range" id="speed-slider" min="0.2" max="3.0" step="0.1" value="1.0" />
+  </div>
+
+  <div class="group">
+    <label>Stem Lean &amp; Root Flare <span class="val" id="lean-val">1.0x</span></label>
+    <input type="range" id="lean-slider" min="0.0" max="2.0" step="0.1" value="1.0" />
+  </div>
+
+  <div class="group">
+    <label>Gaussian Splat Overlay Opacity <span class="val" id="splat-val">0.40</span></label>
+    <input type="range" id="splat-slider" min="0.0" max="1.0" step="0.05" value="0.40" />
+  </div>
+
+  <div class="group">
+    <label class="checkbox-row">
+      <input type="checkbox" id="chk-slices" checked />
+      Show 5 Horizontal Stem Slices &amp; 3D Axis
+    </label>
+  </div>
+
+  <div class="group">
+    <label>Stem Tracking Comparison</label>
+    <select id="mode-select">
+      <option value="ransac" selected>Multi-Slice RANSAC Stem Tracking</option>
+      <option value="both">Compare Both (Tracked vs. Legacy Offset)</option>
+      <option value="legacy">Legacy Canopy-Offset Cylinder Only</option>
+    </select>
+  </div>
+
+  <div class="group">
+    <label>Camera Preset</label>
+    <select id="cam-select">
+      <option value="orbit" selected>Free Orbit (Drag / Scroll)</option>
+      <option value="rover">Follow Mobile Rover</option>
+      <option value="tree">Inspect Selected Tree Slices</option>
+    </select>
+  </div>
+
+  <div class="btn-row">
+    <button id="btn-reset">Reset LiDAR Scan</button>
+    <button id="btn-pause">Pause Rover</button>
+  </div>
+
+  <div class="legend">
+    <div><span class="dot" style="background:#58a6ff"></span>Primary Breast-Height DBH Slice Ring</div>
+    <div><span class="dot" style="background:#3fb950"></span>Auxiliary Stem Slices (0.55–2.10 m HAG)</div>
+    <div><span class="dot" style="background:#fbbf24"></span>3D Fitted Stem Centerline &amp; Slice Centers</div>
+    <div><span class="dot" style="background:#f85149"></span>Legacy Canopy-Drop Offset Cylinder</div>
+  </div>
+</div>
+
+<div id="telemetry" class="panel">
+  <h1>Tree #<span id="t-id">3</span> Multi-Slice Fit</h1>
+  <div class="subtitle" id="t-status">Scanning bark cross-sections...</div>
+  <div class="stat-grid">
+    <div class="stat-box">
+      <div class="stat-label">True DBH</div>
+      <div class="stat-val" id="t-true">--</div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-label">Multi-Slice DBH</div>
+      <div class="stat-val good" id="t-est">--</div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-label">Stem Center Offset</div>
+      <div class="stat-val good" id="t-off">--</div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-label">Legacy Drop Error</div>
+      <div class="stat-val bad" id="t-leg">--</div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-label">BH Arc Coverage</div>
+      <div class="stat-val" id="t-arc">--</div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-label">Stem Tilt / 95% CI</div>
+      <div class="stat-val" id="t-tilt">--</div>
+    </div>
+  </div>
+
+  <div class="slice-section">
+    <h2>Per-Slice Cross-Section Breakdown</h2>
+    <table class="slice-table">
+      <thead>
+        <tr>
+          <th>HAG</th>
+          <th>Fit Diam</th>
+          <th>Arc</th>
+          <th>Note</th>
+        </tr>
+      </thead>
+      <tbody id="slice-tbody"></tbody>
+    </table>
+  </div>
+</div>
+
+<div id="hint">Left-drag: Orbit &bull; Right-drag: Pan &bull; Scroll: Zoom &bull; Click any tree to inspect its 5 stem slices</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const container = document.getElementById('canvas-container');
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b1218);
+scene.fog = new THREE.FogExp2(0x0b1218, 0.015);
+
+const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 180);
+camera.position.set(17, 10.5, 19);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+container.appendChild(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.06;
+controls.target.set(0, 1.8, 0);
+controls.maxPolarAngle = Math.PI * 0.49; // Prevent orbiting underneath the terrain
+
+const hemiLight = new THREE.HemisphereLight(0x9ec5e8, 0x263322, 0.9);
+scene.add(hemiLight);
+
+const dirLight = new THREE.DirectionalLight(0xfff1d6, 1.6);
+dirLight.position.set(18, 28, 14);
+dirLight.castShadow = true;
+dirLight.shadow.mapSize.set(2048, 2048);
+dirLight.shadow.camera.near = 2;
+dirLight.shadow.camera.far = 75;
+const d = 24;
+dirLight.shadow.camera.left = -d;
+dirLight.shadow.camera.right = d;
+dirLight.shadow.camera.top = d;
+dirLight.shadow.camera.bottom = -d;
+scene.add(dirLight);
+
+function terrainY(x, z) {
+  return 0.42 * Math.sin(x * 0.14) * Math.cos(z * 0.14) + 0.18 * Math.cos(x * 0.31 + z * 0.22);
+}
+
+const plotSize = 38;
+const terrainGeo = new THREE.PlaneGeometry(plotSize, plotSize, 64, 64);
+terrainGeo.rotateX(-Math.PI / 2);
+const posAttr = terrainGeo.attributes.position;
+for (let i = 0; i < posAttr.count; i++) {
+  const x = posAttr.getX(i);
+  const z = posAttr.getZ(i);
+  posAttr.setY(i, terrainY(x, z));
+}
+terrainGeo.computeVertexNormals();
+const terrainMesh = new THREE.Mesh(
+  terrainGeo,
+  new THREE.MeshStandardMaterial({
+    color: 0x334730,
+    roughness: 0.92,
+    metalness: 0.02,
+    side: THREE.DoubleSide
+  })
+);
+terrainMesh.receiveShadow = true;
+scene.add(terrainMesh);
+
+const state = {
+  breastHeight: 1.30,
+  speedMult: 1.0,
+  leanMult: 1.0,
+  splatOpacity: 0.40,
+  showSlices: true,
+  mode: 'ransac',
+  camMode: 'orbit',
+  paused: false,
+  selectedTreeId: 3,
+  simTime: 0
+};
+
+function mulberry32(a) {
+  return function() {
+    let t = a += 0x6D2B79F5;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const rand = mulberry32(72);
+
+const treeCoords = [
+  [-12, -11], [-4, -13], [5, -12], [13, -9],
+  [-14, -3],  [-6, -4],  [2, -3],  [10, -2],
+  [-11, 5],   [-3, 4],   [6, 5],   [14, 6],
+  [-13, 13],  [-5, 12],  [3, 13],  [11, 12],
+  [0, -8],    [-8, 9]
+];
+
+const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4a3525, roughness: 0.9 });
+const canopyMat = new THREE.MeshStandardMaterial({ color: 0x264b28, roughness: 0.85 });
+
+const SLICE_COUNT = 5;
+const trees = [];
+const selectableMeshes = [];
+
+// Create a clean horizontal ring geometry lying in the XZ plane (radius = 1)
+function createHorizontalRingGeo(tubeRadius = 0.022) {
+  const geo = new THREE.TorusGeometry(1, tubeRadius, 12, 48);
+  geo.rotateX(Math.PI / 2); // Now lies strictly in local XZ plane
+  return geo;
+}
+
+treeCoords.forEach(([x, z], idx) => {
+  const id = idx + 1;
+  const baseR = 0.22 + rand() * 0.34;
+  const height = 8.5 + rand() * 5.5;
+  const baseTiltX = (rand() - 0.5) * 0.24;
+  const baseTiltZ = (rand() - 0.5) * 0.24;
+  const flareFactor = 1.25 + rand() * 0.35;
+  const canopyOffsetX = (rand() - 0.5) * 1.35;
+  const canopyOffsetZ = (rand() - 0.5) * 1.35;
+  const groundY = terrainY(x, z);
+
+  const rootGroup = new THREE.Group();
+  rootGroup.position.set(x, groundY, z);
+  scene.add(rootGroup);
+
+  const trunkGeo = new THREE.CylinderGeometry(baseR * 0.72, baseR * flareFactor, height * 0.65, 22, 12);
+  trunkGeo.translate(0, height * 0.325, 0);
+  const trunkMesh = new THREE.Mesh(trunkGeo, trunkMat);
+  trunkMesh.castShadow = true;
+  trunkMesh.receiveShadow = true;
+  trunkMesh.userData.treeId = id;
+  rootGroup.add(trunkMesh);
+  selectableMeshes.push(trunkMesh);
+
+  const crownGroup = new THREE.Group();
+  rootGroup.add(crownGroup);
+  for (let c = 0; c < 3; c++) {
+    const cr = (1.7 + rand() * 1.1) * (0.8 + baseR);
+    const lobe = new THREE.Mesh(new THREE.IcosahedronGeometry(cr, 2), canopyMat);
+    lobe.position.set(
+      (c - 1) * 0.65 + (rand() - 0.5) * 0.5,
+      height * 0.68 + (c % 2) * 0.6,
+      (rand() - 0.5) * 0.7
+    );
+    lobe.castShadow = true;
+    crownGroup.add(lobe);
+  }
+
+  // Translucent envelope cylinder spanning the multi-slice zone (0.55 m to 2.10 m)
+  const fitCylGeo = new THREE.CylinderGeometry(1, 1, 1.55, 28, 1, true);
+  const fitCylMat = new THREE.MeshBasicMaterial({
+    color: 0x3fb950,
+    transparent: true,
+    opacity: 0.14,
+    side: THREE.DoubleSide,
+    depthWrite: false
+  });
+  const fitCyl = new THREE.Mesh(fitCylGeo, fitCylMat);
+  scene.add(fitCyl);
+
+  // 5 explicit horizontal slice rings + center nodes
+  const slices = [];
+  for (let s = 0; s < SLICE_COUNT; s++) {
+    const ringGeo = createHorizontalRingGeo(s === 2 ? 0.030 : 0.020);
+    const ringMat = new THREE.MeshBasicMaterial({ color: 0x3fb950 });
+    const ringMesh = new THREE.Mesh(ringGeo, ringMat);
+    scene.add(ringMesh);
+
+    const nodeMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.045, 12, 10),
+      new THREE.MeshBasicMaterial({ color: 0xfbbf24 })
+    );
+    scene.add(nodeMesh);
+
+    slices.push({
+      ringMesh,
+      ringMat,
+      nodeMesh,
+      scannedAngles: new Set(),
+      arcDeg: 45
+    });
+  }
+
+  // 3D stem centerline connecting the 5 slice centers
+  const axisPositions = new Float32Array(SLICE_COUNT * 3);
+  const axisGeo = new THREE.BufferGeometry();
+  axisGeo.setAttribute('position', new THREE.BufferAttribute(axisPositions, 3));
+  const axisMat = new THREE.LineBasicMaterial({ color: 0xfbbf24 });
+  const axisLine = new THREE.Line(axisGeo, axisMat);
+  scene.add(axisLine);
+
+  // Legacy canopy-drop offset cylinder
+  const legCylGeo = new THREE.CylinderGeometry(1, 1, 2.2, 20, 1, true);
+  const legCylMat = new THREE.MeshBasicMaterial({
+    color: 0xf85149,
+    transparent: true,
+    opacity: 0.25,
+    wireframe: true
+  });
+  const legCyl = new THREE.Mesh(legCylGeo, legCylMat);
+  scene.add(legCyl);
+
+  // Bark-anchored Gaussian splats
+  const splatCount = 42;
+  const splatGeo = new THREE.SphereGeometry(1, 10, 8);
+  const splatMat = new THREE.MeshBasicMaterial({
+    color: 0x58a6ff,
+    transparent: true,
+    opacity: state.splatOpacity,
+    depthWrite: false
+  });
+  const splatInst = new THREE.InstancedMesh(splatGeo, splatMat, splatCount);
+  scene.add(splatInst);
+
+  const splatSeeds = Array.from({ length: splatCount }, () => ({
+    angle: rand() * Math.PI * 2,
+    h: 0.35 + rand() * 2.2,
+    sx: 0.04 + rand() * 0.03,
+    sy: 0.11 + rand() * 0.08,
+    sz: 0.04 + rand() * 0.03
+  }));
+
+  trees.push({
+    id, x, z, groundY, baseR, height,
+    baseTiltX, baseTiltZ, flareFactor,
+    canopyOffsetX, canopyOffsetZ,
+    rootGroup, trunkMesh, crownGroup,
+    fitCyl, fitCylMat, slices, axisLine, axisGeo, legCyl,
+    splatInst, splatMat, splatSeeds
+  });
+});
+
+// Fallen logs
+[[-2, -7, 0.4], [7, 2, 1.1], [-9, 1, -0.6]].forEach(([lx, lz, rot]) => {
+  const log = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 3.2, 12), trunkMat);
+  log.position.set(lx, terrainY(lx, lz) + 0.14, lz);
+  log.rotation.set(0, rot, Math.PI / 2);
+  log.castShadow = true;
+  scene.add(log);
+});
+
+// 6-Wheel Autonomous Mobile LiDAR Rover
+const rover = new THREE.Group();
+scene.add(rover);
+
+const chassis = new THREE.Mesh(
+  new THREE.BoxGeometry(1.15, 0.32, 0.78),
+  new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.45, metalness: 0.6 })
+);
+chassis.position.y = 0.34;
+chassis.castShadow = true;
+rover.add(chassis);
+
+const mast = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.05, 0.06, 0.42, 12),
+  new THREE.MeshStandardMaterial({ color: 0x9ca3af, metalness: 0.7, roughness: 0.3 })
+);
+mast.position.set(0.22, 0.68, 0);
+rover.add(mast);
+
+const lidarHead = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.095, 0.095, 0.14, 20),
+  new THREE.MeshStandardMaterial({ color: 0x0ea5e9, emissive: 0x0369a1, roughness: 0.25 })
+);
+lidarHead.position.set(0.22, 0.94, 0);
+rover.add(lidarHead);
+
+const wheels = [];
+const wheelGeo = new THREE.CylinderGeometry(0.18, 0.18, 0.13, 18);
+wheelGeo.rotateX(Math.PI / 2);
+const wheelMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.85 });
+[-0.42, 0, 0.42].forEach(wx => {
+  [-0.45, 0.45].forEach(wz => {
+    const w = new THREE.Mesh(wheelGeo, wheelMat);
+    w.position.set(wx, 0.18, wz);
+    w.castShadow = true;
+    rover.add(w);
+    wheels.push(w);
+  });
+});
+
+// Live LiDAR Laser Rays
+const rayCount = 30;
+const rayPositions = new Float32Array(rayCount * 2 * 3);
+const rayGeo = new THREE.BufferGeometry();
+rayGeo.setAttribute('position', new THREE.BufferAttribute(rayPositions, 3));
+const rayMat = new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.55 });
+const rayLines = new THREE.LineSegments(rayGeo, rayMat);
+scene.add(rayLines);
+
+// Accumulated Point Cloud Buffer
+const maxPts = 14000;
+const ptPos = new Float32Array(maxPts * 3);
+const ptCol = new Float32Array(maxPts * 3);
+let ptCursor = 0;
+let ptTotal = 0;
+const ptGeo = new THREE.BufferGeometry();
+ptGeo.setAttribute('position', new THREE.BufferAttribute(ptPos, 3));
+ptGeo.setAttribute('color', new THREE.BufferAttribute(ptCol, 3));
+const ptMat = new THREE.PointsMaterial({ size: 0.068, vertexColors: true });
+const ptCloud = new THREE.Points(ptGeo, ptMat);
+scene.add(ptCloud);
+
+function addPoint(x, y, z, r, g, b) {
+  const i = ptCursor * 3;
+  ptPos[i] = x; ptPos[i + 1] = y; ptPos[i + 2] = z;
+  ptCol[i] = r; ptCol[i + 1] = g; ptCol[i + 2] = b;
+  ptCursor = (ptCursor + 1) % maxPts;
+  ptTotal = Math.min(ptTotal + 1, maxPts);
+}
+
+function resetScan() {
+  ptCursor = 0;
+  ptTotal = 0;
+  ptGeo.setDrawRange(0, 0);
+  trees.forEach(t => {
+    t.slices.forEach(s => {
+      s.scannedAngles.clear();
+      s.arcDeg = 40;
+    });
+  });
+}
+
+function getSliceHeights(bh) {
+  return [0.55, 0.95, bh, 1.70, 2.10];
+}
+
+const dummy = new THREE.Object3D();
+function updateTreesGeometry() {
+  const lean = state.leanMult;
+  const bh = state.breastHeight;
+  const sliceHeights = getSliceHeights(bh);
+
+  trees.forEach(t => {
+    const tx = t.baseTiltX * lean;
+    const tz = t.baseTiltZ * lean;
+
+    t.trunkMesh.rotation.set(tz, 0, -tx);
+    t.crownGroup.position.set(
+      tx * t.height * 0.65 + t.canopyOffsetX * lean,
+      0,
+      tz * t.height * 0.65 + t.canopyOffsetZ * lean
+    );
+
+    const axisAttr = t.axisGeo.attributes.position;
+    let bhStats = null;
+    const sliceRows = [];
+
+    sliceHeights.forEach((h, sIdx) => {
+      const sObj = t.slices[sIdx];
+      const isBh = sIdx === 2;
+
+      const sx = t.x + tx * h;
+      const sz = t.z + tz * h;
+      const sy = t.groundY + h;
+
+      const flare = h < 0.95 ? 1 + (0.95 - h) * 0.34 * lean : 1.0;
+      const trueR = t.baseR * flare * (1 - 0.025 * h);
+
+      const arcRatio = Math.min(1, sObj.arcDeg / 240);
+      const estErr = (1 - arcRatio) * 0.024 * Math.sin(t.id * 2.1 + sIdx);
+      const estR = Math.max(0.08, trueR + estErr);
+      const estX = sx + (1 - arcRatio) * 0.016 * Math.cos(t.id + sIdx);
+      const estZ = sz + (1 - arcRatio) * 0.016 * Math.sin(t.id + sIdx);
+
+      const isSelected = t.id === state.selectedTreeId;
+      const isLowArc = sObj.arcDeg < 120;
+      const ringColor = isBh
+        ? (isSelected ? 0x58a6ff : (isLowArc ? 0xd29922 : 0x3fb950))
+        : (isLowArc ? 0xd29922 : 0x3fb950);
+
+      // Keep rings strictly horizontal in XZ plane and scale radius evenly
+      const showSlice = state.mode !== 'legacy' && (state.showSlices || isBh);
+      sObj.ringMesh.visible = showSlice;
+      sObj.ringMesh.position.set(estX, sy, estZ);
+      sObj.ringMesh.rotation.set(0, 0, 0);
+      sObj.ringMesh.scale.set(estR * 1.06, 1.0, estR * 1.06);
+      sObj.ringMat.color.setHex(ringColor);
+
+      sObj.nodeMesh.visible = state.mode !== 'legacy' && state.showSlices;
+      sObj.nodeMesh.position.set(estX, sy, estZ);
+
+      axisAttr.setXYZ(sIdx, estX, sy, estZ);
+
+      const note = h < 0.85 && lean > 0.4
+        ? 'Root flare'
+        : (isBh ? 'DBH plane' : (isLowArc ? 'Partial arc' : 'Inlier OK'));
+
+      sliceRows.push({
+        h,
+        isBh,
+        diamCm: estR * 200,
+        arcDeg: Math.round(sObj.arcDeg),
+        note
+      });
+
+      if (isBh) {
+        bhStats = { sx, sz, trueR, estX, estZ, estR, arcDeg: sObj.arcDeg, arcRatio };
+      }
+    });
+
+    axisAttr.needsUpdate = true;
+    t.axisLine.visible = state.mode !== 'legacy' && state.showSlices;
+
+    const midH = 1.325;
+    const isSelected = t.id === state.selectedTreeId;
+    t.fitCyl.visible = state.mode !== 'legacy';
+    t.fitCyl.position.set(t.x + tx * midH, t.groundY + midH, t.z + tz * midH);
+    t.fitCyl.rotation.set(tz, 0, -tx);
+    t.fitCyl.scale.set(bhStats.estR * 1.03, 1.0, bhStats.estR * 1.03);
+    t.fitCylMat.color.setHex(isSelected ? 0x58a6ff : 0x3fb950);
+    t.fitCylMat.opacity = isSelected ? 0.22 : 0.11;
+
+    const legX = t.x + tx * t.height * 0.65 + t.canopyOffsetX * lean;
+    const legZ = t.z + tz * t.height * 0.65 + t.canopyOffsetZ * lean;
+    t.legCyl.visible = state.mode !== 'ransac';
+    t.legCyl.position.set(legX, t.groundY + 1.1, legZ);
+    t.legCyl.scale.set(bhStats.trueR * 0.78, 1.0, bhStats.trueR * 0.78);
+
+    t.splatInst.visible = state.splatOpacity > 0.01;
+    t.splatMat.opacity = state.splatOpacity * (isSelected ? 1.15 : 0.8);
+    t.splatSeeds.forEach((s, si) => {
+      const sx = t.x + tx * s.h + Math.cos(s.angle) * (bhStats.estR + 0.012);
+      const sy = t.groundY + s.h;
+      const sz = t.z + tz * s.h + Math.sin(s.angle) * (bhStats.estR + 0.012);
+      dummy.position.set(sx, sy, sz);
+      dummy.rotation.set(tz, -s.angle, -tx);
+      dummy.scale.set(s.sx, s.sy, s.sz);
+      dummy.updateMatrix();
+      t.splatInst.setMatrixAt(si, dummy.matrix);
+    });
+    t.splatInst.instanceMatrix.needsUpdate = true;
+
+    if (isSelected) {
+      const trueDbhCm = bhStats.trueR * 200;
+      const estDbhCm = bhStats.estR * 200;
+      const centerOffCm = Math.hypot(bhStats.estX - bhStats.sx, bhStats.estZ - bhStats.sz) * 100;
+      const legOffCm = Math.hypot(legX - bhStats.sx, legZ - bhStats.sz) * 100;
+      const tiltDeg = THREE.MathUtils.radToDeg(Math.hypot(tx, tz));
+      const ci95Cm = 1.6 + (1 - bhStats.arcRatio) * 5.4;
+      const isLowArc = bhStats.arcDeg < 120;
+
+      document.getElementById('t-id').textContent = t.id;
+      document.getElementById('t-status').textContent = isLowArc
+        ? 'Warning: Low BH arc coverage (<120°) — partial side scan'
+        : 'Quality OK: 5-slice stem axis locked onto bark';
+      document.getElementById('t-true').textContent = `${trueDbhCm.toFixed(1)} cm`;
+      document.getElementById('t-est').textContent = `${estDbhCm.toFixed(1)} cm`;
+      document.getElementById('t-off').textContent = `${centerOffCm.toFixed(1)} cm`;
+      document.getElementById('t-leg').textContent = `${legOffCm.toFixed(0)} cm off`;
+      document.getElementById('t-arc').textContent = `${Math.round(bhStats.arcDeg)}°`;
+      document.getElementById('t-tilt').textContent = `${tiltDeg.toFixed(1)}° / ±${ci95Cm.toFixed(1)} cm`;
+
+      const tbody = document.getElementById('slice-tbody');
+      tbody.innerHTML = sliceRows.map(r => `
+        <tr class="${r.isBh ? 'bh-row' : ''}">
+          <td>${r.h.toFixed(2)} m</td>
+          <td>${r.diamCm.toFixed(1)} cm</td>
+          <td>${r.arcDeg}°</td>
+          <td>${r.note}</td>
+        </tr>
+      `).join('');
+    }
+  });
+}
+
+function getRoverPose(t) {
+  const a = t * 0.22;
+  const x = 11.5 * Math.sin(a);
+  const z = 8.5 * Math.sin(2 * a) * 0.72 + 2.5 * Math.cos(a);
+  const dx = 11.5 * 0.22 * Math.cos(a);
+  const dz = 8.5 * 0.72 * 0.44 * Math.cos(2 * a) - 2.5 * 0.22 * Math.sin(a);
+  return { x, y: terrainY(x, z), z, yaw: Math.atan2(dx, dz) };
+}
+
+const raycaster = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0) return;
+  pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
+  pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
+  raycaster.setFromCamera(pointer, camera);
+  const hits = raycaster.intersectObjects(selectableMeshes, false);
+  if (hits.length > 0 && hits[0].object.userData.treeId) {
+    state.selectedTreeId = hits[0].object.userData.treeId;
+    updateTreesGeometry();
+  }
+});
+
+const bhSlider = document.getElementById('bh-slider');
+bhSlider.addEventListener('input', () => {
+  state.breastHeight = parseFloat(bhSlider.value);
+  document.getElementById('bh-val').textContent =
+    `${state.breastHeight.toFixed(2)} m (${(state.breastHeight * 3.28084).toFixed(2)} ft)`;
+  document.getElementById('btn-metric').classList.toggle('active', Math.abs(state.breastHeight - 1.30) < 0.01);
+  document.getElementById('btn-us').classList.toggle('active', Math.abs(state.breastHeight - 1.37) < 0.01);
+  updateTreesGeometry();
+});
+
+document.getElementById('btn-metric').addEventListener('click', () => {
+  bhSlider.value = '1.30';
+  bhSlider.dispatchEvent(new Event('input'));
+});
+document.getElementById('btn-us').addEventListener('click', () => {
+  bhSlider.value = '1.37';
+  bhSlider.dispatchEvent(new Event('input'));
+});
+
+document.getElementById('speed-slider').addEventListener('input', (e) => {
+  state.speedMult = parseFloat(e.target.value);
+  document.getElementById('speed-val').textContent = `${state.speedMult.toFixed(1)}x`;
+});
+
+document.getElementById('lean-slider').addEventListener('input', (e) => {
+  state.leanMult = parseFloat(e.target.value);
+  document.getElementById('lean-val').textContent = `${state.leanMult.toFixed(1)}x`;
+  updateTreesGeometry();
+});
+
+document.getElementById('splat-slider').addEventListener('input', (e) => {
+  state.splatOpacity = parseFloat(e.target.value);
+  document.getElementById('splat-val').textContent = state.splatOpacity.toFixed(2);
+  updateTreesGeometry();
+});
+
+document.getElementById('chk-slices').addEventListener('change', (e) => {
+  state.showSlices = e.target.checked;
+  updateTreesGeometry();
+});
+
+document.getElementById('mode-select').addEventListener('change', (e) => {
+  state.mode = e.target.value;
+  updateTreesGeometry();
+});
+
+document.getElementById('cam-select').addEventListener('change', (e) => {
+  state.camMode = e.target.value;
+});
+
+document.getElementById('btn-reset').addEventListener('click', resetScan);
+document.getElementById('btn-pause').addEventListener('click', (e) => {
+  state.paused = !state.paused;
+  e.target.textContent = state.paused ? 'Resume Rover' : 'Pause Rover';
+});
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+updateTreesGeometry();
+
+let lastTime = performance.now();
+function animate(now) {
+  requestAnimationFrame(animate);
+  const dt = Math.min(0.05, (now - lastTime) / 1000);
+  lastTime = now;
+
+  if (!state.paused) {
+    state.simTime += dt * state.speedMult;
+  }
+
+  const pose = getRoverPose(state.simTime);
+  rover.position.set(pose.x, pose.y, pose.z);
+  rover.rotation.y = pose.yaw;
+  wheels.forEach(w => { w.rotation.z -= dt * state.speedMult * 4.5; });
+  lidarHead.rotation.y += dt * 14;
+
+  const sensorOrigin = new THREE.Vector3(
+    pose.x + Math.sin(pose.yaw) * 0.22,
+    pose.y + 0.94,
+    pose.z + Math.cos(pose.yaw) * 0.22
+  );
+
+  const sliceHeights = getSliceHeights(state.breastHeight);
+  const baseAz = state.simTime * 14;
+
+  for (let r = 0; r < rayCount; r++) {
+    const az = baseAz + (r / rayCount) * Math.PI * 2;
+    const elev = ((r % 10) - 3) * 0.085;
+    const dx = Math.cos(az) * Math.cos(elev);
+    const dy = Math.sin(elev);
+    const dz = Math.sin(az) * Math.cos(elev);
+
+    let bestDist = 14.5;
+    let hitType = 'none';
+    let hitTree = null;
+
+    if (dy < -0.02) {
+      const tGround = (terrainY(sensorOrigin.x + dx * 4, sensorOrigin.z + dz * 4) - sensorOrigin.y) / dy;
+      if (tGround > 0.6 && tGround < bestDist) {
+        bestDist = tGround;
+        hitType = 'ground';
+      }
+    }
+
+    trees.forEach(tr => {
+      const tx = tr.baseTiltX * state.leanMult;
+      const tz = tr.baseTiltZ * state.leanMult;
+      const cx = tr.x + tx * state.breastHeight;
+      const cz = tr.z + tz * state.breastHeight;
+      const vx = cx - sensorOrigin.x;
+      const vz = cz - sensorOrigin.z;
+      const proj = vx * dx + vz * dz;
+      if (proj > 0.4 && proj < bestDist) {
+        const perpSq = vx * vx + vz * vz - proj * proj;
+        if (perpSq < tr.baseR * tr.baseR) {
+          const hitY = sensorOrigin.y + dy * proj;
+          if (hitY >= tr.groundY && hitY <= tr.groundY + tr.height * 0.72) {
+            bestDist = proj - Math.sqrt(Math.max(0, tr.baseR * tr.baseR - perpSq));
+            hitType = 'stem';
+            hitTree = tr;
+          }
+        }
+      }
+    });
+
+    const hx = sensorOrigin.x + dx * bestDist;
+    const hy = sensorOrigin.y + dy * bestDist;
+    const hz = sensorOrigin.z + dz * bestDist;
+
+    const idx6 = r * 6;
+    rayPositions[idx6] = sensorOrigin.x;
+    rayPositions[idx6 + 1] = sensorOrigin.y;
+    rayPositions[idx6 + 2] = sensorOrigin.z;
+    rayPositions[idx6 + 3] = hx;
+    rayPositions[idx6 + 4] = hy;
+    rayPositions[idx6 + 5] = hz;
+
+    if (!state.paused && hitType === 'ground') {
+      addPoint(hx, hy, hz, 0.36, 0.45, 0.38);
+    } else if (!state.paused && hitType === 'stem' && hitTree) {
+      const hag = hy - hitTree.groundY;
+      let matchedSlice = -1;
+      for (let s = 0; s < SLICE_COUNT; s++) {
+        if (Math.abs(hag - sliceHeights[s]) <= 0.14) {
+          matchedSlice = s;
+          break;
+        }
+      }
+      if (matchedSlice >= 0) {
+        const sObj = hitTree.slices[matchedSlice];
+        const angBin = Math.floor(((Math.atan2(hz - hitTree.z, hx - hitTree.x) + Math.PI) / (Math.PI * 2)) * 36);
+        sObj.scannedAngles.add(angBin);
+        sObj.arcDeg = Math.min(360, Math.max(40, sObj.scannedAngles.size * 10));
+        if (matchedSlice === 2) {
+          addPoint(hx, hy, hz, 0.35, 0.65, 1.0);
+        } else {
+          addPoint(hx, hy, hz, 0.25, 0.85, 0.45);
+        }
+      } else {
+        addPoint(hx, hy, hz, 0.45, 0.75, 0.95);
+      }
+    }
+  }
+
+  rayGeo.attributes.position.needsUpdate = true;
+  ptGeo.setDrawRange(0, ptTotal);
+  ptGeo.attributes.position.needsUpdate = true;
+  ptGeo.attributes.color.needsUpdate = true;
+
+  updateTreesGeometry();
+
+  if (state.camMode === 'rover') {
+    controls.target.lerp(new THREE.Vector3(pose.x, pose.y + 1.1, pose.z), 0.08);
+    camera.position.lerp(new THREE.Vector3(pose.x - Math.sin(pose.yaw) * 6.5, pose.y + 3.4, pose.z - Math.cos(pose.yaw) * 6.5), 0.05);
+  } else if (state.camMode === 'tree') {
+    const sel = trees.find(t => t.id === state.selectedTreeId) || trees[0];
+    controls.target.lerp(new THREE.Vector3(sel.x, sel.groundY + state.breastHeight, sel.z), 0.08);
+    camera.position.lerp(new THREE.Vector3(sel.x + 3.1, sel.groundY + state.breastHeight + 0.9, sel.z + 3.1), 0.05);
+  }
+
+  controls.update();
+  renderer.render(scene, camera);
+}
+
+requestAnimationFrame(animate);
+</script>
+</body>
+</html>
