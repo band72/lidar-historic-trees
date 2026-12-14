@@ -98,11 +98,107 @@ def run_troubleshooting_sim(
         "failed": sum(r.status == "failed" for r in records),
         "dbh_rmse_cm": round(rmse_cm, 2),
         "rejections": inv.rejection_summary(records),
+        "truth": truth,
+        "records": [
+            {
+                "id": r.tree_id,
+                "x": round(float(r.x), 3),
+                "y": round(float(r.y), 3),
+                "dbh_cm": round(float(r.dbh * 100), 1) if r.fitted else None,
+                "status": r.status,
+                "message": r.message,
+            }
+            for r in records
+        ],
     }
+
+
+def export_simulation_html(report: dict, out_path: Path = Path("fip_output/simulation_report.html")) -> Path:
+    """Write a standalone, single-page interactive HTML simulation report."""
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    truth_json = json.dumps(report["truth"])
+    recs_json = json.dumps(report["records"])
+    rej_rows = "".join(
+        f"<tr><td>{r['reason']}</td><td>{r['count']}</td><td>{r['setting']}</td></tr>"
+        for r in report["rejections"]
+    ) or "<tr><td colspan='3'>No rejections</td></tr>"
+
+    html = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LiDAR Tree Detection Simulation</title>
+<style>
+  body {{ font-family: system-ui, sans-serif; margin: 24px; background: #f7f9fc; color: #1f2937; }}
+  h1 {{ margin: 0 0 6px; color: #1b4f72; }}
+  .cards {{ display: flex; gap: 12px; flex-wrap: wrap; margin: 16px 0; }}
+  .card {{ background: #fff; border: 1px solid #d1d5db; border-radius: 8px; padding: 12px 18px; min-width: 130px; }}
+  .card .val {{ font-size: 24px; font-weight: 700; color: #1b4f72; }}
+  .grid {{ display: grid; grid-template-columns: 1.2fr 1fr; gap: 20px; align-items: start; }}
+  canvas {{ background: #fff; border: 1px solid #d1d5db; border-radius: 8px; width: 100%; height: 440px; }}
+  table {{ width: 100%; border-collapse: collapse; background: #fff; border-radius: 8px; overflow: hidden; }}
+  th, td {{ padding: 8px 10px; border-bottom: 1px solid #e5e7eb; text-align: left; font-size: 13px; }}
+  th {{ background: #1b4f72; color: #fff; }}
+  #tip {{ font-size: 13px; margin-top: 8px; color: #374151; min-height: 20px; }}
+</style>
+</head>
+<body>
+  <h1>LiDAR Tree Detection — One-Page Simulation</h1>
+  <div>Green dashed = Ground Truth &nbsp;|&nbsp; Blue = OK &nbsp;|&nbsp; Orange = Warning &nbsp;|&nbsp; Red = Failed</div>
+  <div class="cards">
+    <div class="card"><div>Truth Trees</div><div class="val">{report['truth_trees']}</div></div>
+    <div class="card"><div>Detected (Fitted)</div><div class="val">{report['detected_fitted']}</div></div>
+    <div class="card"><div>Matched</div><div class="val">{report['matched']}</div></div>
+    <div class="card"><div>Failed</div><div class="val">{report['failed']}</div></div>
+    <div class="card"><div>DBH RMSE</div><div class="val">{report['dbh_rmse_cm']} cm</div></div>
+  </div>
+  <div class="grid">
+    <div>
+      <canvas id="plot" width="600" height="440"></canvas>
+      <div id="tip">Hover over a tree to inspect coordinates and DBH.</div>
+    </div>
+    <div>
+      <h3>Rejection Breakdown</h3>
+      <table><thead><tr><th>Reason</th><th>Count</th><th>Setting to Try</th></tr></thead><tbody>{rej_rows}</tbody></table>
+    </div>
+  </div>
+<script>
+const truth = {truth_json};
+const recs = {recs_json};
+const cv = document.getElementById('plot'), ctx = cv.getContext('2d'), tip = document.getElementById('tip');
+const xs = [...truth.map(t=>t.x), ...recs.map(r=>r.x)], ys = [...truth.map(t=>t.y), ...recs.map(r=>r.y)];
+const minX = Math.min(...xs)-2, maxX = Math.max(...xs)+2, minY = Math.min(...ys)-2, maxY = Math.max(...ys)+2;
+const sx = x => 30 + (x - minX) / (maxX - minX || 1) * (cv.width - 60);
+const sy = y => cv.height - 30 - (y - minY) / (maxY - minY || 1) * (cv.height - 60);
+function draw() {{
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  truth.forEach((t, i) => {{
+    ctx.save(); ctx.setLineDash([4,3]); ctx.strokeStyle = '#16a34a'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(sx(t.x), sy(t.y), Math.max(6, t.dbh*18), 0, 2*Math.PI); ctx.stroke(); ctx.restore();
+  }});
+  recs.forEach(r => {{
+    ctx.fillStyle = r.status==='ok' ? '#2563eb' : (r.status==='warning' ? '#d97706' : '#dc2626');
+    ctx.beginPath(); ctx.arc(sx(r.x), sy(r.y), r.dbh_cm ? Math.max(4, r.dbh_cm*0.18) : 5, 0, 2*Math.PI); ctx.fill();
+  }});
+}}
+draw();
+cv.onmousemove = e => {{
+  const rect = cv.getBoundingClientRect(), mx = (e.clientX - rect.left)*(cv.width/rect.width), my = (e.clientY - rect.top)*(cv.height/rect.height);
+  let best = null, bd = 14;
+  recs.forEach(r => {{ const d = Math.hypot(sx(r.x)-mx, sy(r.y)-my); if (d < bd) {{ bd = d; best = r; }} }});
+  tip.textContent = best ? `Tree ${{best.id}} (${{best.status}}): (${{best.x}}, ${{best.y}}) m · DBH: ${{best.dbh_cm ?? 'N/A'}} cm ${{best.message ? '· ' + best.message : ''}}` : 'Hover over a tree to inspect coordinates and DBH.';
+}};
+</script>
+</body>
+</html>"""
+    out_path.write_text(html, encoding="utf-8")
+    return out_path
 
 
 if __name__ == "__main__":
     report = run_troubleshooting_sim()
+    html_path = export_simulation_html(report)
     print("=== Simulation Troubleshooting Report ===")
-    for k, v in report.items():
-        print(f"  {k}: {v}")
+    for k in ("truth_trees", "detected_fitted", "matched", "failed", "dbh_rmse_cm"):
+        print(f"  {k}: {report[k]}")
+    print(f"  html: {html_path}")
