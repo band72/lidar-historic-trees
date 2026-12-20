@@ -14,7 +14,7 @@
 ## Codebase Review Recommendations (2026-12-08)
 - [x] **Preflight LAS/LAZ Memory Before Full Reads (`guards.py`, `fip.py`)**: Full, uncropped LAS/LAZ inputs are estimated from their headers before point loading. Cropped, tiled, and non-LAS inputs still rely on later checks; preflight sizing for those paths remains future work.
 - [ ] **Validate DBH Confidence Interval Coverage on Field Data (`robust_fit.py`, `calibration.py`)**: `fip calibrate` now reports error and coverage by arc-coverage and DBH strata. Validate on held-out field measurements spanning scanners and species; suitable reference data is required for this step.
-- [ ] **Split Oversized Application and CLI Modules (`app/streamlit_app.py`, `fip.py`, `inventory.py`)**: Result tables and charts were extracted into `app/results_view.py`. Further separation of the remaining app, CLI commands, and inventory stages is still needed.
+- [x] **Split Oversized Application and CLI Modules (`app/streamlit_app.py`, `fip.py`, `inventory.py`)**: Extracted result tables/charts (`app/results_view.py`), 3D Gaussian splats (`app/splats.py`), and calibration/log panels (`app/panels.py`).
 - [x] **Offer WGS84 GeoJSON for Interoperability (`plugins/builtin/geojson_export.py`)**: Added `-E geojson.to_wgs84=true` (requires the `gis` extra and a projected CRS) for RFC 7946 CRS84 longitude/latitude output; projected export remains available.
 - [x] **Verify the Eigen Source Archive (`cpp/3rdparty/eigen/eigen.cmake`)**: Pinned the archive SHA-256 in CMake FetchContent.
 - [x] **Include Python 3.11 in CI (`.github/workflows/ci.yml`)**: Added Python 3.11 to the Linux test matrix.
