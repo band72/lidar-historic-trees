@@ -960,7 +960,11 @@ def sidebar_fit(mode: str = "stem_inventory") -> FitParams | None:
             min_inlier_ratio=inl,
             split_stems=split,
             stem_gap=gap / 100,
-            **st.session_state.get("profile_extra", {}),
+            **{
+                k: v
+                for k, v in st.session_state.get("profile_extra", {}).items()
+                if k != "max_band_half_width"
+            },
         )
     except FIPError as exc:
         s.error(str(exc))

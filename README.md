@@ -26,6 +26,26 @@ It builds on the ICRA 2024 research code [PRBonn/forest_inventory_pipeline](http
 
 ---
 
+## Roadmap & Status
+
+| Done | Category | Item | Notes |
+| :---: | :--- | :--- | :--- |
+| `[x]` | **v0.1.14** | Package Versioning (`v0.1.14`) | Bumped `pyproject.toml`, exported `__version__`, updated `software_version()`. |
+| `[x]` | **v0.1.14** | Vertical Continuity Check in `split_multi_stem()` | Requires supporting points outside the breast-height band. |
+| `[x]` | **v0.1.14** | Wider Deduplication for `visible width` Fits | `dedupe_stems()` merges partial-arc fits within `1.5 * max(r_i, r_j)`. |
+| `[x]` | **v0.1.14** | Ground-Offset Auto-Correction (`correct_ground_offset`) | Re-fits stems against the local 3 m L1 plane when enabled. |
+| `[x]` | **Detection** | Restrict 2D Quickshift++ Core Finding to Lower Trunk | `project_2d_then_cluster_3d()` uses `1.0–2.2 m` sub-slice. |
+| `[x]` | **Detection** | PCA-Weighted 2D RANSAC Seeds (`fit.pca_seed_filter`) | Weights vertical, linear neighborhoods higher in `ransac_circle()`. |
+| `[x]` | **Detection** | Distance-Adaptive `min_surface_density` | Adjusts density threshold by local nearest-neighbor spacing. |
+| `[x]` | **Review** | Preflight LAS/LAZ Memory Before Full Reads | Estimates memory from LAS/LAZ headers in `guards.py` / `fip.py`. |
+| `[x]` | **Review** | Offer WGS84 GeoJSON (`-E geojson.to_wgs84=true`) | Added RFC 7946 CRS84 longitude/latitude export. |
+| `[x]` | **Review** | Verify Eigen Source Archive | Pinned SHA-256 in `cpp/3rdparty/eigen/eigen.cmake`. |
+| `[x]` | **Review** | Include Python 3.11 in CI | Added Python 3.11 to `.github/workflows/ci.yml`. |
+| `[x]` | **Review** | Split Oversized Application Modules | Extracted `results_view.py`, `splats.py`, and `panels.py`. |
+| `[ ]` | **Review** | Validate DBH CI Coverage on Held-Out Field Data | Requires external field tape DBH reference data. |
+
+---
+
 ## Contents
 
 1. [Install](#1-install): Windows, Linux, from source, Docker
