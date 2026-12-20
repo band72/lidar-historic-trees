@@ -9,7 +9,7 @@
   </p>
   <img src="doc/motivation.png" width="400"/>
   <br/>
-  <img src="docs/lidar_historic_trees_sim_v4.gif" width="600" alt="LiDAR Historic Trees 3D Simulation"/>
+  <img src="docs/lidar_historic_trees_sim_v5.gif" width="600" alt="LiDAR Historic Trees 3D Simulation"/>
   <p><a href="docs/lidar_historic_trees_sim_v5.html">Open interactive 3D LiDAR &amp; Historic Trees HTML simulation</a></p>
 </div>
 

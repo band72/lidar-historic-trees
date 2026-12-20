@@ -781,7 +781,8 @@ def sidebar_fit(mode: str = "stem_inventory") -> FitParams | None:
             help="Residuals far beyond this are down-weighted (branches, clutter).",
         )
         rmax = st.slider("Max DBH (cm)", 20, 400, step=5, key="f_rmax")
-        tilt = st.slider("Max stem tilt (°)", 5.0, 45.0, step=0.5, key="f_tilt")
+        #tilt = st.slider("Max stem tilt (°)", 5.0, 45.0, step=0.5, key="f_tilt")
+        tilt = st.slider("Max stem tilt (°)", 5.0, 59.0, step=0.5, key="f_tilt")
         iters = st.slider("RANSAC iterations", 100, 20000, 2000, 100)
         nboot = st.slider("Bootstrap resamples", 50, 2000, 200, 50, disabled=method != "bootstrap")
     with s.expander("Quality flags"):
