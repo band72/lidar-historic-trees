@@ -7,7 +7,7 @@
     <a href="https://github.com/band72/lidar-historic-trees/actions/workflows/ci.yml"><img src="https://github.com/band72/lidar-historic-trees/actions/workflows/ci.yml/badge.svg" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square" /></a>
   </p>
-  <img src="doc/motivation.png" width="400"/>
+  <img src="doc/motivation.png" width="600"/>
   <br/>
   <img src="docs/lidar_historic_trees_sim_v5.gif" width="600" alt="LiDAR Historic Trees 3D Simulation"/>
   <p><a href="docs/lidar_historic_trees_sim_v5.html">Open interactive 3D LiDAR &amp; Historic Trees HTML simulation</a></p>
