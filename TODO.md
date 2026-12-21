@@ -18,3 +18,8 @@
 - [x] **Offer WGS84 GeoJSON for Interoperability (`plugins/builtin/geojson_export.py`)**: Added `-E geojson.to_wgs84=true` (requires the `gis` extra and a projected CRS) for RFC 7946 CRS84 longitude/latitude output; projected export remains available.
 - [x] **Verify the Eigen Source Archive (`cpp/3rdparty/eigen/eigen.cmake`)**: Pinned the archive SHA-256 in CMake FetchContent.
 - [x] **Include Python 3.11 in CI (`.github/workflows/ci.yml`)**: Added Python 3.11 to the Linux test matrix.
+
+## New Recommendations (2026-12-20)
+- [ ] **Fix Synthetic Self-Test Recall (`fip.py:pipeline_ok`, `robust_fit.py`)**: `fip self-test` currently finds 6/10 synthetic trees (4 rejected at `min_stem_continuity = 0.8` / `only reaches 2.2 m`). Adjust synthetic tree heights or `min_stem_continuity` tolerance so `fip self-test` passes reliably.
+- [ ] **Filter All Explicit `FitParams` Keys from `profile_extra` (`app/streamlit_app.py`)**: Generalize the `max_band_half_width` filter in `sidebar_fit()` to exclude all explicitly passed `FitParams` keyword arguments so future profile additions cannot trigger `TypeError`.
+- [ ] **Default `--clean` in Local PyInstaller Builds (`packaging/README.md`)**: Document `--clean` for `pyinstaller packaging/fip.spec --noconfirm --clean` to prevent stale `PYZ-00.pyz` `zlib.error` archive corruption when upgrading local builds.
