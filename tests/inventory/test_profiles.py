@@ -8,7 +8,7 @@ from forest_inventory_pipeline.errors import ParameterError
 from forest_inventory_pipeline.traits.dbh.robust_fit import FitParams
 
 EXPECTED = ["Default", "Roadside / Farmstead", "Shrubs", "Isolated Trees", "Clear Forest",
-            "Tall Wide Trees", "Large DBH Trees"]
+            "Tall Wide Trees", "Large DBH Trees", "Veteran / 59 in+ Historic"]
 
 
 def test_the_requested_profiles_exist_in_order():

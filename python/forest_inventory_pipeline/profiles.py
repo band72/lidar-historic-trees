@@ -143,6 +143,24 @@ PROFILES: dict[str, Profile] = {
             "trees (mostly leaning), 1 a shrub (now rejected) and 2 poles fitted with large "
             "circles (flagged for review).",
         ),
+        Profile(
+            "Veteran / 59 in+ Historic",
+            "Ancient and heritage trees (59 in / 1.5 m+ DBH): allows up to 4 m DBH, hollow "
+            "interiors, root-flare detection, and local terrain ground correction.",
+            fit={
+                "max_radius": 2.0,
+                "min_dbh": 1.0,
+                "stem_gap": 0.35,
+                "ovality_sd": 0.08,
+                "max_tilt_deg": 30.0,
+                "max_interior_fraction": 0.35,
+                "detect_root_flare": True,
+                "correct_ground_offset": True,
+                "short_action": "reject",
+            },
+            density_factor=0.5,
+            evidence="Untested: reasoned values for 59 in+ veteran and hollow-trunk trees.",
+        ),
     ]
 }
 
