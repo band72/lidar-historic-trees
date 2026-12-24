@@ -30,4 +30,4 @@
 - [ ] **Validate DBH Confidence Interval Coverage on Field Data (`robust_fit.py`, `calibration.py`)**: `fip calibrate` reports error and coverage by arc-coverage and DBH strata. Validating on held-out field measurements spanning scanners and species needs reference data that does not exist in the repository yet.
 - [ ] **Preflight Memory for Cropped, Tiled and Non-LAS Inputs (`guards.py`, `fip.py`)**: Only full, uncropped LAS/LAZ inputs are sized from their headers before loading; the other paths rely on later checks.
 - [ ] **Revisit the Core-Step `k` Scaling (`cluster/proj_and_cluster.py`)**: The square-root scaling was chosen empirically (linear scaling lost real shed-row posts; no scaling merged neighbours on synthetic and shed-row data). A proper sweep on more real segments would confirm it.
-- [ ] **Release**: The fixes above are not yet in a tagged version (`pyproject.toml` is `0.1.15`; the latest GitHub release is `v0.1.13`).
+- [x] **Release**: The fixes above ship as `0.1.16` (the latest GitHub release is `v0.1.13`; tag `v0.1.16` to publish the installers).
