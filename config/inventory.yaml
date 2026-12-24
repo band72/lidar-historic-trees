@@ -11,6 +11,10 @@ ground:
   idw_k: 5                # height normalization: IDW neighbours
   idw_p: 2.0
   idw_rmax: 10.0
+  time_step: 0.65         # CSF cloth simulation time step
+  iterations: 500         # CSF cloth simulation iterations
+  slope_smooth: false     # CSF: smooth steep slopes after the simulation
+  source: auto            # auto (the file's ground class 2 if present, else CSF) | csf | classification
 
 segment:
   k: 150                  # quickshift++ neighbours
@@ -20,6 +24,7 @@ segment:
   max_z: 4.0
   upsample: true          # fitting uses full-resolution points
   min_tree_points: 50
+  memory_check: true      # false: skip the neighbour-array memory guard (what --no-memory-check does)
 
 fit:
   breast_height: 1.3      # 1.37 in the US
@@ -67,3 +72,15 @@ fit:
   min_inlier_ratio: 0.3
   split_stems: true       # split clusters holding several stems at breast height (merged trees)
   stem_gap: 0.15          # XY gap separating two stems in the band
+  min_band_points: 30     # fewer breast-height band points than this fail the tree
+  min_radius: 0.025       # smallest stem radius accepted (m)
+  lsq_iterations: 50      # robust least-squares iterations
+  n_sectors: 12           # angular sectors used as clusters for the analytic / bootstrap CI
+  stem_check_top: 2.5     # the trunk check looks up to this height above ground (m), or to the crown base
+  crown_slice_dominance: 0.35   # a 10 cm slice with less than this share on the trunk marks the crown base
+  min_trunk_inlier_ratio: 0.2   # at least this share of band points must lie on the fitted surface
+  correct_ground_offset: false  # true: re-fit stems whose ground_offset exceeds ground_check_tolerance
+  detect_root_flare: true       # detect root flare / buttressing at breast height and measure higher
+  pca_prefilter: true           # drop isotropic foliage/clutter by local PCA linearity before RANSAC
+  complete_target_coverage: 0.85  # complete_partial_stems stops widening at this share of the circumference
+  seed: 0                 # random seed (RANSAC, bootstrap): same input and seed give the same result

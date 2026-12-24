@@ -64,8 +64,8 @@ Uninstall from *Settings → Apps*, or with *Uninstall LiDAR Tree Inventory* in 
 Requires glibc 2.35 or newer: Ubuntu 22.04+, Debian 12+, Fedora 36+, Linux Mint 21+ and similar. Everything else is bundled, so you don't need Python.
 
 ```bash
-# VERSION: the number of the latest release (github.com/band72/lidar-historic-trees/releases/latest)
-VERSION=0.1.13
+# VERSION: the latest release (or set it by hand, e.g. VERSION=0.1.17)
+VERSION=$(curl -sI https://github.com/band72/lidar-historic-trees/releases/latest | sed -n 's|^[Ll]ocation:.*/tag/v\([0-9.]*\).*|\1|p')
 wget https://github.com/band72/lidar-historic-trees/releases/download/v$VERSION/LiDAR-Tree-Inventory-$VERSION-linux-x86_64.tar.gz
 tar xzf LiDAR-Tree-Inventory-$VERSION-linux-x86_64.tar.gz
 cd LiDAR-Tree-Inventory-$VERSION-linux-x86_64
@@ -338,9 +338,11 @@ Run `fip --help` for the command list, and `fip <command> --help` for a command'
 | `fip inventory INPUT` | Full inventory: CSV + DXF (+ other exports) |
 | `fip calibrate TREES_CSV FIELD_CSV` | Estimate the systematic uncertainty from field data |
 | `fip georeference TREES_CSV -t TRAJ -g GNSS` | Latitude/longitude for every tree of a locally registered (SLAM) run, plus GPX for the field |
+| `fip drive FOLDER -g GNSS` | A whole drive: measure, georeference and merge every segment ([details](#fip-drive)) |
+| `fip merge RUN...` | Merge georeferenced runs into one map ([details](#fip-merge)) |
 | `fip plugins` | List readers, exporters and metrics |
-| `fip demo-data OUTPUT` | Write a synthetic plot with true DBH values |
-| `fip self-test` | Check the installation |
+| `fip demo-data OUTPUT` | Write a synthetic plot with true DBH values (`--n-trees`, `--seed`; `.ply` or `.npy`) |
+| `fip self-test` | Check the installation (`--skip-app` skips the web app check) |
 | `fip instance`, `fip dbh` | The original research pipeline (unchanged) |
 
 ### `fip inventory`
@@ -371,7 +373,7 @@ fip inventory INPUT... [options]     # one or more files, or a folder of tiles
 | `--no-memory-check` | Process even when the estimated memory need (about 220 bytes per point, or the clustering step's neighbour arrays) exceeds the memory available |
 | `--tile SIZE` | Process a large cloud as square tiles of `SIZE` m (at least 20), each with an overlap buffer, and write one result ([details](#large-clouds-tiles)) |
 | `--tile-overlap M` | Buffer around each tile, in m (default 10; at least 5, less than half the tile) |
-| `--profile NAME` | Start from a [site profile](#site-profile-and-scanner) (`"Roadside / Farmstead"`, `Shrubs`, ..., or one you saved); `-c` files and other options override its values. Recorded in `run.json` |
+| `-p, --profile NAME` | Start from a [site profile](#site-profile-and-scanner) (`"Roadside / Farmstead"`, `Shrubs`, ..., or one you saved); `-c` files and other options override its values. Recorded in `run.json` |
 | `--scanner NAME` | [Scanner profile](#site-profile-and-scanner): `vehicle` (default), `backpack`, `tripod` or `drone`. Recorded in `run.json` |
 | `--complete-partial` | Complete stems seen from one side by measuring over a taller window ([details](#stems-that-are-only-partly-visible)) |
 | `--model-sd S` | Override the systematic uncertainty (in `--units`) |
@@ -431,7 +433,7 @@ The cloud's extent is divided into square tiles of `SIZE` m. Each tile is proces
 ### `fip calibrate`
 
 ```bash
-fip calibrate out/trees.csv field_measurements.csv [--dbh-unit auto|m|cm|in|ft] [--xy-unit m|ft|us_ft] [--max-distance 0.5] [--current-model-sd 0.005]
+fip calibrate out/trees.csv field_measurements.csv [--dbh-unit auto|m|cm|in|ft] [--xy-unit m|ft|us_ft] [--max-distance 0.5] [--current-model-sd 0.005] [--current-dbh-offset-cm CM]
 ```
 
 See [section 9](#9-calibrating-the-confidence-interval).
@@ -507,9 +509,9 @@ It matches the sheet to the trees by `tree_id`, reports how many visited objects
 | Format | Extensions | Notes |
 |---|---|---|
 | PLY / PCD / XYZ | `.ply .pcd .xyz .xyzn .xyzrgb .pts` | Read with Open3D |
-| LAS / LAZ | `.las .laz` | Reads **units and coordinate system from the header**, keeps the **ground classification**, drops noise points (classes 7/18), and can **crop while reading** to save memory. LAZ is supported in the installers and with the `las` extra |
+| LAS / LAZ | `.las .laz` | Reads **units and coordinate system from the header**, keeps the **ground classification**, drops noise points (classes 7/18), and can **crop while reading** to save memory. LAZ is supported in the installers and with the `las` extra. `-R chunk_size=N` sets the points read at a time (default 5 million) |
 | NumPy | `.npy` | An `N × 3` (or wider) array |
-| Text | `.txt .csv .asc` | The first three numeric columns are x, y, z. Header lines are skipped and the delimiter is detected automatically |
+| Text | `.txt .csv .asc` | The first three numeric columns are x, y, z. Header lines are skipped and the delimiter is detected automatically (force it with `-R delimiter=comma\|space\|tab\|semicolon`) |
 
 **Several files / tiles:** pass several files (`fip inventory a.laz b.laz`) or a folder (`fip inventory tiles/`). They are merged into one plot, and must share the same units and coordinate system.
 
@@ -519,10 +521,10 @@ It matches the sheet to the trees by `tree_id`, reports how many visited objects
 
 **Coordinate system:** the CRS in the LAS header (WKT or GeoTIFF keys) is detected and passed to every output: `trees.prj`, GeoJSON, the segmented LAS and `run.json`. Override it, or set it for files without one, with `--crs EPSG:xxxx`. Files in longitude/latitude are refused with a message, because they need reprojecting to metres or feet first.
 
-Requirements:
-- **Units: metres or feet.** Tell the program which one your cloud uses (see [Metres and feet](#metres-and-feet) below). Clouds in millimetres must be converted first.
-- The cloud should cover the stems from the ground up to at least 1.5 m. Terrestrial, mobile (backpack/robot/handheld) and dense UAV scans work well. Typical airborne LiDAR is sparse on stems; the app's [airborne canopy screening and stem attempt](#airborne-canopy-screening-and-stem-attempt) can try a center-guided tapered fit, but cannot replace missing trunk returns or field validation.
-- One plot per file. Very large clouds (more than about 50 million points) are best cropped or thinned first.
+Requirements, in short (the full list is under [what makes a good input](#preferred-input-file)):
+- **Units: metres or feet.** Tell the program which one your cloud uses ([below](#metres-and-feet)). Clouds in millimetres must be converted first.
+- Stems visible from the ground up to at least 1.5 m, and one plot per file. Terrestrial, mobile (backpack/robot/handheld) and dense UAV scans work well. Typical airborne LiDAR is sparse on stems: the app's [airborne canopy screening and stem attempt](#airborne-canopy-screening-and-stem-attempt) can try a center-guided tapered fit, but cannot replace missing trunk returns or field validation.
+- Very large clouds (more than about 50 million points) are best cropped to the plot or processed in [tiles](#large-clouds-tiles).
 
 ### Metres and feet
 
@@ -716,6 +718,7 @@ Layers:
 | `FIP_CENTER` | Stem centre points |
 | `FIP_LABEL` | Text such as `T12 34.2cm [33.1-35.3]` |
 | `FIP_AXIS` | Line from the ground to breast height (elevation mode only) |
+| `FIP_ADDED` | A cross at each position a reviewer added with *This is a tree* (no DBH) |
 
 Each DBH circle also carries extended data (XDATA, application id `FIP`): the tree id, DBH, CI, status and units. In feet the drawing's units are set to feet (or US survey feet for `us_ft`), and labels show inches. Other options: `include_ci`, `include_labels`, `include_axis`, `text_height`, `units`.
 
@@ -723,7 +726,9 @@ Each DBH circle also carries extended data (XDATA, application id `FIP`): the tr
 
 One feature per tree, with DBH, CI, status and metric properties, for QGIS, ArcGIS or web maps:
 - `-E geojson.geometry=point` (default): a point at `[x, y, bh_elevation]`
-- `-E geojson.geometry=circle`: the DBH cross-section as a polygon, so stems draw to scale on a map
+- `-E geojson.geometry=circle`: the DBH cross-section as a polygon, so stems draw to scale on a map (`-E geojson.circle_vertices=36` sets its smoothness)
+
+Failed trees are left out unless you pass `-E geojson.include_failed=true`.
 
 The input's CRS is recorded (override with `-E geojson.crs=EPSG:xxxx`). Projected coordinates are written as they are for desktop GIS consumers. For RFC 7946 consumers that require WGS84 coordinates, install the `gis` extra and use `-E geojson.to_wgs84=true`; the output uses CRS84 longitude/latitude.
 
@@ -735,6 +740,7 @@ Every point of every tree, at its **real elevation**, with extra dimensions `tre
 
 Every run also writes:
 - **`run.json`**: the software version, time, input files, input and output units, CRS, all parameters, the result summary, and every output file with its size and SHA-256 checksum, so a result can be traced and verified later
+  When a run looks like crowns fitted as stems (see [Airborne canopy screening](#airborne-canopy-screening-and-stem-attempt)), a `warnings` entry says so.
   Under `parameters` it also records `points`, `peak_memory_gb` and `peak_bytes_per_point` (the run's actual memory use; the test drive: 160 bytes per point), and for tiled runs the tiles.
 - **`trees.prj`**: the coordinate system as WKT (when known), which lets GIS software place `trees.csv` and the DXF correctly
 
