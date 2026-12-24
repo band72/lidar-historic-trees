@@ -35,6 +35,6 @@ You add features to this repository as plugins, without modifying the core pipel
 2. `.venv/bin/fip plugins` (plus `--plugin-dir plugins` for root-folder plugins) lists the new plugin, with no load errors.
 3. A real run works. For an exporter: `fip demo-data` then `fip inventory ... -e <name>`, then open or parse the output to check its contents. For a reader: load a sample file through `inventory.load_points`.
 4. `.venv/bin/ruff check` and `ruff format` are clean on the new files.
-5. If the plugin is user-facing, it's documented in `plugins/README.md` (and the root README's plugin list if it's built in).
+5. If the plugin is user-facing, it's documented in `plugins/README.md` (and in `docs/plugins.md` if it's built in).
 
 Report the files you added or changed, the commands you ran with their results, and anything you couldn't verify, such as a format you had no sample file for.
