@@ -44,7 +44,7 @@ Ground and segmentation changes apply when you press **Run tree extraction**; fi
 | Scanner | Changes | Evidence |
 |---|---|---|
 | Vehicle (mobile lidar) | Nothing (600 points/m² on the trunk) | ✓ The test drive |
-| Backpack / handheld | *Complete partly seen stems* on (the operator walks around trees) | ⚠ Untested |
+| Backpack / handheld | *Complete partly seen stems* on (the operator walks around trees); 300 points/m² on the trunk (a SLAM map is sparser than a vehicle scan) | ◐ One backpack map: at 600 points/m² no tree was measured, 300 gave 33 fits, 150 added large, poorly supported ones; no field DBH yet |
 | Tripod (terrestrial) | 300 points/m² (distant trunks are sparse) | ⚠ Untested |
 | Drone (UAV) | 150 points/m² | ⚠ Untested |
 

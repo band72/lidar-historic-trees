@@ -176,9 +176,15 @@ SCANNERS: dict[str, Profile] = {
         Profile(
             "Backpack / handheld",
             "A walking scanner: trunks seen from several sides as the operator moves, so partly "
-            "seen stems are completed from a taller window.",
-            fit={"complete_partial_stems": True},
-            evidence="Untested: reasoned values.",
+            "seen stems are completed from a taller window, and a SLAM map's sparser trunk "
+            "surfaces are accepted.",
+            # one backpack SLAM map (3.5 M points, 6.8 min): at the vehicle's 600 points/m^2
+            # 0 of 354 candidates were measured; 300 gave 33 fits (median DBH 11 cm, 1 of 33 at
+            # 40 cm or more), 150 gave 79 but 19 of them at 40 cm or more and a lower inlier ratio
+            fit={"complete_partial_stems": True, "min_surface_density": 300.0},
+            evidence="Partly checked: one backpack SLAM map. At the vehicle density (600 points/m^2) "
+            "no tree was measured; 300 gave 33 fits and 150 added large, poorly supported ones. "
+            "No field DBH yet.",
         ),
         Profile(
             "Tripod (terrestrial)",

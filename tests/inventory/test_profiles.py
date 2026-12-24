@@ -109,6 +109,16 @@ def test_scanner_sets_density_and_the_site_scales_it():
     assert cfg["fit"]["min_surface_density"] == 500
 
 
+def test_backpack_accepts_sparser_trunks_than_the_vehicle_and_the_site_scales_it():
+    """A backpack SLAM map measured 0 of 354 candidates at 600 points/m^2; 300 gave 33 fits."""
+    bp = profiles.SCANNERS["Backpack / handheld"].sections()["fit"]
+    assert bp["min_surface_density"] == 300.0 and bp["complete_partial_stems"] is True
+    assert profiles.merged("Default", scanner="Backpack / handheld")["fit"]["min_surface_density"] == 300.0
+    big = profiles.merged("Large DBH Trees", scanner="Backpack / handheld")
+    assert big["fit"]["min_surface_density"] == pytest.approx(150.0)  # 300 x 0.5
+    assert profiles.SCANNERS["Backpack / handheld"].evidence.startswith("Partly checked")
+
+
 def test_every_profile_states_its_evidence():
     for p in list(profiles.PROFILES.values()) + list(profiles.SCANNERS.values()):
         assert p.evidence, p.name
