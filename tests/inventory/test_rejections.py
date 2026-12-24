@@ -81,3 +81,21 @@ def test_ordinary_runs_are_not_flagged():
     assert inv.airborne_crown_fit_check(mixed) is None  # 90 % is not "more than 90 %"
     assert inv.airborne_crown_fit_check([_fit(i, "warning", 2.0) for i in range(4)]) is None  # too few
     assert inv.airborne_crown_fit_check([]) is None
+
+
+def test_airborne_finding_is_recorded_in_exports_and_run_json(tmp_path):
+    import json
+
+    from forest_inventory_pipeline.traits.dbh.robust_fit import FitParams
+
+    recs = [_fit(i, "warning", 2.4) for i in range(6)]
+    ctx = inv.context_for("airborne.laz", FitParams())
+    inv.export_records(recs, tmp_path, ["csv"], ctx)
+    meta = json.loads((tmp_path / "run.json").read_text())
+    assert meta["warnings"][0]["code"] == "airborne_crown_fit" and meta["warnings"][0]["fitted"] == 6
+    assert inv.AIRBORNE_ROW_NOTE in (tmp_path / "trees.csv").read_text()
+    assert all(inv.AIRBORNE_ROW_NOTE not in r.message for r in recs)  # callers' records untouched
+    # an ordinary run has neither
+    ok = [_fit(i, "ok", 0.3) for i in range(6)]
+    inv.export_records(ok, tmp_path / "ok", ["csv"], ctx)
+    assert "warnings" not in json.loads((tmp_path / "ok" / "run.json").read_text())

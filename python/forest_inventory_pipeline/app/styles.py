@@ -16,7 +16,9 @@ from forest_inventory_pipeline.units import from_metres, is_feet, normalize_unit
 # status palette (fixed) + marker shape + label: status is never carried by colour alone
 STATUS_STYLE = {
     STATUS_OK: dict(color="#0ca30c", symbol="circle", label="✔ ok"),
-    STATUS_WARNING: dict(color="#fab219", symbol="triangle-up", label="⚠ warning"),
+    # triangles read larger than circles of the same size, and a run of large-DBH warnings (4 m
+    # "trees" on airborne data) used to fill the map: size_scale shrinks them (see results_view)
+    STATUS_WARNING: dict(color="#fab219", symbol="triangle-up", label="⚠ warning", size_scale=0.5),
     STATUS_FAILED: dict(color="#d03b3b", symbol="x", label="✖ failed"),
     STATUS_EXCLUDED: dict(color="#8a8a8a", symbol="circle-x-open", label="⊘ excluded"),
     STATUS_ADDED: dict(color="#2a78d6", symbol="cross", label="✚ added by reviewer"),
@@ -29,7 +31,9 @@ CHECK = "check"  # flagged: possibly a pole/snag, or a shrub (see inventory.colu
 CATEGORY_STYLE = {
     STATUS_OK: STATUS_STYLE[STATUS_OK],
     STATUS_WARNING: STATUS_STYLE[STATUS_WARNING],
-    LOWER_BOUND: dict(color="#fab219", symbol="triangle-up-open", label="◬ DBH lower bound"),
+    LOWER_BOUND: dict(
+        color="#fab219", symbol="triangle-up-open", label="◬ DBH lower bound", size_scale=0.5
+    ),
     CHECK: dict(color="#9a4fd0", symbol="diamond-open", label="◇ check: pole or shrub?"),
     **{k: v for k, v in STATUS_STYLE.items() if k not in (STATUS_OK, STATUS_WARNING)},
 }

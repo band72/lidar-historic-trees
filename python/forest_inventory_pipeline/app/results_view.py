@@ -82,6 +82,15 @@ def summary_row(df: pd.DataFrame, extent: np.ndarray, truth, units: DisplayUnits
             )
 
 
+MIN_MARKER_PX = 6  # the smallest a scaled-down marker may get, so it stays visible and clickable
+
+
+def _marker_size(size, style):
+    """Marker diameter in px, shrunk by the category's ``size_scale`` (triangles) but not below 6."""
+    scale = style.get("size_scale", 1.0)
+    return size if scale == 1.0 else np.maximum(np.asarray(size, dtype=float) * scale, MIN_MARKER_PX)
+
+
 def _status_legend_traces(fig, df, x, y, sizes=None, hover=None):
     cat = map_category(df)
     for key, style in CATEGORY_STYLE.items():
@@ -97,7 +106,7 @@ def _status_legend_traces(fig, df, x, y, sizes=None, hover=None):
                 marker=dict(
                     color=style["color"],
                     symbol=style["symbol"],
-                    size=sizes(sub) if sizes else 10,
+                    size=_marker_size(sizes(sub) if sizes else 10, style),
                     line=dict(width=2, color="rgba(252,252,251,0.9)"),
                     sizemode="diameter",
                 ),

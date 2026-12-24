@@ -525,9 +525,6 @@ def inventory(
             + (f", {s['added']} added by reviewer" if s["added"] else "") + "; "
             f"mean DBH {s['mean_dbh'] * 100:.1f} cm; basal area {s['basal_area_m2']:.2f} m^2"
         )
-        crown_fit = inv.airborne_crown_fit_check(records)
-        if crown_fit:
-            logger.warning(inv.airborne_suggestion(crown_fit))
         why = inv.rejection_summary(records)
         if why:
             logger.info(

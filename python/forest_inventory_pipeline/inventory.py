@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import os
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Callable, Mapping, Sequence
 
@@ -1165,6 +1165,8 @@ def summarize(records: Sequence[TreeRecord]) -> dict:
 AIRBORNE_MIN_FITTED = 5
 AIRBORNE_WARNING_SHARE = 0.9
 AIRBORNE_MEDIAN_DBH_M = 1.0
+#: appended to the message of every fitted tree in the exports of such a run
+AIRBORNE_ROW_NOTE = "possible crown/clutter fit, not a trunk (see warnings in run.json)"
 
 
 def airborne_crown_fit_check(records: Sequence[TreeRecord]) -> dict | None:
@@ -1216,6 +1218,15 @@ def export_records(
     """
     load_plugins()
     options = options or {}
+    crown_fit = airborne_crown_fit_check(records)
+    if crown_fit:
+        # exported copies carry the caveat in `message`; the caller's records are not changed
+        logger.warning(airborne_suggestion(crown_fit))
+        records = [
+            replace(r, message=f"{r.message}; {AIRBORNE_ROW_NOTE}" if r.message else AIRBORNE_ROW_NOTE)
+            if r.fitted else r
+            for r in records
+        ]
     written, errors, outputs = [], [], []
     for fmt in formats:
         try:
@@ -1303,6 +1314,11 @@ def _write_metadata(
         "errors": errors,
         "parameters": context.parameters,
     }
+    crown_fit = airborne_crown_fit_check(records)
+    if crown_fit:
+        meta["warnings"] = [
+            dict(code="airborne_crown_fit", **crown_fit, advice=airborne_suggestion(crown_fit))
+        ]
     path = output_dir / "run.json"
     with atomic_write(path, "w", encoding="utf-8") as fh:
         json.dump(meta, fh, indent=2, default=str)

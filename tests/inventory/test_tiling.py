@@ -359,3 +359,35 @@ def test_partition_keeps_feet_classes_and_drops_noise(las_usft):  # noqa: F811
         assert got[0].crs == whole.crs
     finally:
         spill.close()
+
+
+# --- temporary disk ----------------------------------------------------------------------
+
+
+def test_spill_estimate_counts_the_overlap():
+    # 25 bytes per point; a 100 m tile with 10 m overlap writes up to (120/100)^2 times
+    assert tiling.spill_bytes_needed(1_000_000, 100.0, 10.0) == int(1_000_000 * 25 * 1.44)
+
+
+def test_partition_refuses_when_the_temp_disk_is_too_small(tmp_path, monkeypatch):
+    path, _ = _plot(tmp_path)
+    from forest_inventory_pipeline.errors import InputDataError
+
+    monkeypatch.setattr(tiling.shutil, "disk_usage", lambda p: type("U", (), {"free": 1000})())
+    with pytest.raises(InputDataError, match="TMPDIR"):
+        tiling.run_tiled([path], 20.0, 6.0, GP, SP, FP)
+    assert not list(tmp_path.glob("fip_tiles_*"))
+
+
+def test_disk_full_while_writing_is_explained(tmp_path, monkeypatch):
+    import errno
+
+    path, _ = _plot(tmp_path)
+    from forest_inventory_pipeline.errors import InputDataError
+
+    def full(*a, **k):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(tiling, "route_to_tiles", full)
+    with pytest.raises(InputDataError, match="disk filled up"):
+        tiling.run_tiled([path], 20.0, 6.0, GP, SP, FP)

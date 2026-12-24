@@ -14,6 +14,7 @@ buffered tile, and each tile is then loaded from its own file (memory: one buffe
 
 from __future__ import annotations
 
+import errno
 import math
 import shutil
 import tempfile
@@ -238,6 +239,28 @@ class TileSpill:
         shutil.rmtree(self.directory, ignore_errors=True)
 
 
+def spill_bytes_needed(n_points: int, size: float, overlap: float) -> int:
+    """
+    Upper bound on the temporary disk a partition needs: every point is written once for each
+    buffered tile that contains it, which is at most ((size + 2 * overlap) / size) squared times.
+    """
+    return int(n_points * _SPILL.itemsize * ((size + 2 * overlap) / size) ** 2)
+
+
+def check_spill_space(parent: Path, need: int) -> None:
+    """Refuse before reading when the temp folder cannot hold the tile files."""
+    from .errors import InputDataError
+
+    free = shutil.disk_usage(parent).free
+    if need > free:
+        gb = 1e9
+        raise InputDataError(
+            f"splitting the cloud into tiles needs about {need / gb:.1f} GB of temporary disk "
+            f"space, but only {free / gb:.1f} GB is free in {parent}. Free some space, or point "
+            "TMPDIR at a bigger disk (for example: TMPDIR=/data/tmp fip inventory ...)."
+        )
+
+
 def partition_las(
     inputs,
     tiles,
@@ -301,7 +324,13 @@ def partition_las(
     grid = (tiles[0].core[0], tiles[0].core[1], size, overlap, ncol, nrow)
     f_xy = METRES_PER_UNIT[unit]
 
-    directory = Path(tempfile.mkdtemp(prefix="fip_tiles_", dir=spill_dir))
+    parent = Path(spill_dir) if spill_dir else Path(tempfile.gettempdir())
+    total = 0
+    for p in files:
+        with laspy.open(str(p)) as fh:
+            total += int(fh.header.point_count)
+    check_spill_space(parent, spill_bytes_needed(total, size, overlap))
+    directory = Path(tempfile.mkdtemp(prefix="fip_tiles_", dir=parent))
     name = files[0].name if len(files) == 1 else f"{len(files)} files"
     spill = TileSpill(
         directory, list(tiles), unit, z_unit, classified=True, keep_noise=keep_noise,
@@ -331,6 +360,14 @@ def partition_las(
     except InputDataError:
         spill.close()
         raise
+    except OSError as exc:
+        spill.close()
+        if exc.errno == errno.ENOSPC:
+            raise InputDataError(
+                f"the disk filled up while writing the tile files in {parent}. Free some space "
+                "or point TMPDIR at a bigger disk."
+            ) from exc
+        raise InputDataError(f"cannot read LAS/LAZ or write tile files: {exc}") from exc
     except Exception as exc:
         spill.close()
         raise InputDataError(f"cannot read LAS/LAZ: {type(exc).__name__}: {exc}") from exc

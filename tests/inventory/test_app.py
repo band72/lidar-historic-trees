@@ -342,3 +342,16 @@ def test_profile_extras_never_collide_with_sidebar_fit_keywords(app):
     app.run()
     assert not app.exception and not app.error  # a duplicate keyword raised TypeError before
     assert metric(app, "Trees fitted").value.split(" / ")[0] != "0"
+
+
+def test_warning_triangles_are_drawn_smaller_than_circles():
+    import numpy as np
+
+    from forest_inventory_pipeline.app.results_view import _marker_size
+    from forest_inventory_pipeline.app.styles import CATEGORY_STYLE, LOWER_BOUND, STATUS_OK, STATUS_WARNING
+
+    size = np.array([8.0, 24.0, 40.0])  # a tiny, a medium and a huge (>= 1 m) DBH
+    assert _marker_size(size, CATEGORY_STYLE[STATUS_OK]).tolist() == [8.0, 24.0, 40.0]
+    for key in (STATUS_WARNING, LOWER_BOUND):
+        small = _marker_size(size, CATEGORY_STYLE[key])
+        assert small.max() <= 20 and small.min() >= 6
