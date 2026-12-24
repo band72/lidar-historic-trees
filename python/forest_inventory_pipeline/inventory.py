@@ -162,6 +162,30 @@ class SegmentParams:
         )
 
 
+def _non_default(params) -> dict:
+    """Fields of a params dataclass that differ from its defaults."""
+    base = asdict(type(params)())
+    return {k: v for k, v in asdict(params).items() if base.get(k) != v}
+
+
+def log_run_settings(gp: GroundParams, sp: SegmentParams, fp: FitParams | None = None) -> None:
+    """Log the segmentation settings once at the start of a run, plus any ground or fit
+    setting that differs from the defaults, so a log shows exactly what produced a result."""
+    top = "none" if sp.max_z is None else f"{sp.max_z:g}"
+    logger.info(
+        f"segmentation settings: height slice {sp.min_z:g}-{top} m, k={sp.k}, beta={sp.beta:g}, "
+        f"voxel={sp.voxel_size}, min_tree_points={sp.min_tree_points}, upsample={sp.upsample}"
+    )
+    for label, params in (("ground", gp), ("fit", fp)):
+        if params is not None:
+            changed = _non_default(params)
+            if changed:
+                logger.info(
+                    f"{label} settings changed from defaults: "
+                    + ", ".join(f"{k}={v}" for k, v in changed.items())
+                )
+
+
 def check_band_inside_slice(fit: FitParams, seg: SegmentParams) -> list[str]:
     """The DBH band must lie within the clustered height slice, or trees lose band points."""
     issues = []

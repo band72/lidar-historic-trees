@@ -478,6 +478,7 @@ def inventory(
         if dbh_offset_cm is not None:
             fit_cfg["dbh_offset"] = dbh_offset_cm / 100.0
         fp = FitParams(**fit_cfg)
+        inv.log_run_settings(gp, sp, fp)
         for issue in inv.check_band_inside_slice(fp, sp):
             logger.warning(issue)
 

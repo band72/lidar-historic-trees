@@ -1687,6 +1687,7 @@ def main():
             st.sidebar.error("Choose a point cloud first.")
         else:
             progress = st.progress(0.0, "loading point cloud…")
+            inv.log_run_settings(gp, sp, fp)
             try:
                 manual_crop = st.session_state.get("crop", "") if kind != "demo" else ""
                 use_auto_tiles = auto_tile and kind == "path" and not manual_crop
