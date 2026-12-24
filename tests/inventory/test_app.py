@@ -137,7 +137,7 @@ def test_site_profile_sets_the_sidebar(app):
     prof = next(s for s in sb.selectbox if s.label == "Site profile")
     assert prof.value == "Default" and prof.options[1:] == [
         "Roadside / Farmstead", "Shrubs", "Isolated Trees", "Clear Forest", "Tall Wide Trees",
-        "Large DBH Trees",
+        "Large DBH Trees", "Veteran / 59 in+ Historic",
     ]
     prof.set_value("Large DBH Trees").run()
     assert not app.exception and not app.error
@@ -329,3 +329,16 @@ def test_full_self_test_including_the_web_app(tmp_path):
     )
     assert res.returncode == 0, (res.stdout + res.stderr)[-2500:]
     assert "self-test passed" in res.stdout + res.stderr
+
+
+def test_profile_extras_never_collide_with_sidebar_fit_keywords(app):
+    """Every FitParams key the sidebar passes explicitly is dropped from profile extras."""
+    app.sidebar.number_input[0].set_value(8)
+    next(b for b in app.sidebar.button if b.label == "Run tree extraction").click().run()
+    app.session_state["profile_extra"] = {
+        "max_band_half_width": 0.9, "stem_gap": 0.5, "min_dbh": 0.3, "confidence": 0.5,
+        "min_surface_density": 1.0, "large_tree_dbh": 0.45,  # the last has no widget: it is kept
+    }
+    app.run()
+    assert not app.exception and not app.error  # a duplicate keyword raised TypeError before
+    assert metric(app, "Trees fitted").value.split(" / ")[0] != "0"

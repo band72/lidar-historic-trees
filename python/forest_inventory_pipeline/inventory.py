@@ -141,6 +141,9 @@ class SegmentParams:
     max_z: float | None = 4.0
     upsample: bool = True
     min_tree_points: int = 50
+    #: stop before the k-NN query when its neighbour arrays would not fit in free memory;
+    #: ``fip inventory --no-memory-check`` turns this off together with the other memory guards
+    memory_check: bool = True
 
     def __post_init__(self):
         _require(2 <= self.k <= 2000, f"k must be in [2, 2000], got {self.k}")
@@ -583,7 +586,8 @@ def segment_trees(normalized: np.ndarray, params: SegmentParams) -> tuple[np.nda
             "segment",
             f"{len(work)} points after voxel_size={params.voxel_size} downsampling (need > k={params.k}); reduce voxel_size or k",
         )
-    check_knn_memory(len(work), params.k)
+    if params.memory_check:
+        check_knn_memory(len(work), params.k)
     logger.info(
         f"clustering {len(work):,} points (slice {len(sliced):,}) with k={params.k}, beta={params.beta}"
     )
@@ -1152,6 +1156,45 @@ def summarize(records: Sequence[TreeRecord]) -> dict:
         added=statuses.count(STATUS_ADDED),
         mean_dbh=float(dbh.mean()) if len(dbh) else float("nan"),
         basal_area_m2=float(np.sum(np.pi * (dbh / 2) ** 2)) if len(dbh) else 0.0,
+    )
+
+
+#: a run looks like crowns/clutter fitted as stems (sparse airborne data) when at least this many
+#: trees were fitted, more than this share of them carry warnings, and their median DBH
+#: exceeds the limit
+AIRBORNE_MIN_FITTED = 5
+AIRBORNE_WARNING_SHARE = 0.9
+AIRBORNE_MEDIAN_DBH_M = 1.0
+
+
+def airborne_crown_fit_check(records: Sequence[TreeRecord]) -> dict | None:
+    """
+    Detect a stem-band run on data that cannot show stems, such as sparse airborne LiDAR.
+
+    There the "stems" are crown or ground clutter: nearly every fit carries a warning and the
+    median DBH is absurd (a USGS airborne tile gave a mean DBH of 90.7 in with 0 ok).
+
+    :return: ``dict(fitted, warning_share, median_dbh_m)`` when more than 90 % of at least 5
+        fitted trees have warnings and their median DBH exceeds 1 m; otherwise None.
+    """
+    fitted = [r for r in records if r.fitted]
+    if len(fitted) < AIRBORNE_MIN_FITTED:
+        return None
+    share = sum(r.status == STATUS_WARNING for r in fitted) / len(fitted)
+    median = float(np.median([r.dbh for r in fitted]))
+    if share > AIRBORNE_WARNING_SHARE and median > AIRBORNE_MEDIAN_DBH_M:
+        return dict(fitted=len(fitted), warning_share=share, median_dbh_m=median)
+    return None
+
+
+def airborne_suggestion(check: dict) -> str:
+    """The advice to show with a positive :func:`airborne_crown_fit_check`."""
+    return (
+        f"{check['warning_share']:.0%} of {check['fitted']} fitted trees have warnings and the "
+        f"median DBH is {check['median_dbh_m'] * 100:.0f} cm: this looks like crowns or clutter "
+        "fitted as stems, typical of sparse airborne LiDAR with few trunk returns. In the web "
+        "app, choose the 'Airborne canopy screening + DBH attempt' workflow under 2 · Find "
+        "trees; otherwise check the scan covers trunks at breast height."
     )
 
 

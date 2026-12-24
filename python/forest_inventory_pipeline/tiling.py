@@ -7,12 +7,19 @@ tile whose core contains its stem centre. Cores are half-open, ``[xmin, xmax) x 
 and the outer tiles also own everything beyond their outer edges (a stem centre can be fitted
 just outside the points' extent), so every location has exactly one owner: trees are neither
 lost nor doubled at tile edges.
+
+LAS/LAZ inputs are read once: :func:`partition_las` streams the points into one spill file per
+buffered tile, and each tile is then loaded from its own file (memory: one buffered tile).
 """
 
 from __future__ import annotations
 
 import math
+import shutil
+import tempfile
+import time
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 
@@ -145,6 +152,199 @@ def crop_box(tile: Tile, unit: str) -> str:
     return ",".join(f"{float(from_metres(v, unit)):.4f}" for v in tile.buffered)
 
 
+# --- single-pass partition of LAS/LAZ into per-tile spill files ------------------------------
+
+#: one spilled point: coordinates in the file's units, and the ASPRS class
+_SPILL = np.dtype([("x", "<f8"), ("y", "<f8"), ("z", "<f8"), ("c", "u1")])
+DEFAULT_CHUNK = 5_000_000
+
+
+def route_to_tiles(x, y, grid):
+    """
+    The buffered tiles every point (metres) lies in, found from the grid, not tile by tile.
+
+    :param grid: (xmin, ymin, size, overlap, ncol, nrow) of the tile plan.
+    :return: [(tile index row * ncol + col, indices of the points in it)]; a point is in up to
+        four tiles (two per axis, since the overlap is less than half the size).
+    """
+    x0, y0, size, overlap, ncol, nrow = grid
+    c0 = np.clip(np.floor((x - x0) / size).astype(np.int64), 0, ncol - 1)
+    r0 = np.clip(np.floor((y - y0) / size).astype(np.int64), 0, nrow - 1)
+    out = []
+    for dr in (-1, 0, 1):
+        r = r0 + dr
+        ok_r = (r >= 0) & (r < nrow) & (y >= y0 + r * size - overlap) & (y <= y0 + (r + 1) * size + overlap)
+        for dc in (-1, 0, 1):
+            c = c0 + dc
+            ok = ok_r & (c >= 0) & (c < ncol) & (x >= x0 + c * size - overlap) & (x <= x0 + (c + 1) * size + overlap)
+            sel = np.flatnonzero(ok)
+            if sel.size:
+                tid = r[sel] * ncol + c[sel]
+                order = np.argsort(tid, kind="stable")
+                sel, tid = sel[order], tid[order]
+                cuts = np.flatnonzero(np.diff(tid)) + 1
+                for part, t in zip(np.split(sel, cuts), tid[np.r_[0, cuts]]):
+                    out.append((int(t), part))
+    return out
+
+
+class TileSpill:
+    """The points of every buffered tile, split from the input in one pass and kept on disk."""
+
+    def __init__(self, directory: Path, tiles, unit, z_unit, classified, keep_noise, meta):
+        self.directory = directory
+        self.tiles = tiles
+        self.unit, self.z_unit = unit, z_unit
+        self.classified = classified
+        self.keep_noise = keep_noise
+        self.meta = meta  # crs, crs_wkt, sources, name
+        self.counts = np.zeros(len(tiles), dtype=np.int64)
+
+    def path(self, index: int) -> Path:
+        return self.directory / f"tile_{index}.bin"
+
+    def load(self, tile: Tile):
+        """The tile's buffered points in metres, like ``inventory.load_cloud`` returns them."""
+        from . import inventory as inv
+        from .errors import InputDataError
+        from .units import METRES_PER_UNIT
+
+        index = self.tiles.index(tile)
+        fp = self.path(index)
+        if not fp.exists() or fp.stat().st_size == 0:
+            raise InputDataError("no points to process in this tile")
+        rec = np.fromfile(fp, dtype=_SPILL)
+        cls = rec["c"].copy() if self.classified else None
+        xyz = np.column_stack([rec["x"], rec["y"], rec["z"]])
+        del rec
+        if cls is not None and not self.keep_noise:
+            noise = np.isin(cls, inv.NOISE_CLASSES)
+            if noise.any():
+                xyz, cls = xyz[~noise], cls[~noise]
+        if self.unit != "m" or self.z_unit != "m":
+            f_xy, f_z = METRES_PER_UNIT[self.unit], METRES_PER_UNIT[self.z_unit]
+            xyz = xyz * np.array([f_xy, f_xy, f_z])
+        inv._validate_points(xyz, self.meta["name"])
+        return inv.LoadedCloud(
+            xyz=xyz, classification=cls, units=self.unit, crs=self.meta["crs"],
+            crs_wkt=self.meta["crs_wkt"], sources=self.meta["sources"],
+        )
+
+    def release(self, tile: Tile) -> None:
+        """Delete a tile's spill file once it is processed (frees disk during long runs)."""
+        self.path(self.tiles.index(tile)).unlink(missing_ok=True)
+
+    def close(self) -> None:
+        shutil.rmtree(self.directory, ignore_errors=True)
+
+
+def partition_las(
+    inputs,
+    tiles,
+    unit: str,
+    *,
+    units: str = "auto",
+    keep_noise: bool = False,
+    check_frames: bool = True,
+    chunk_size: int = DEFAULT_CHUNK,
+    spill_dir=None,
+) -> TileSpill:
+    """
+    Read LAS/LAZ input(s) once and split their points into the tiles' buffered boxes.
+
+    ``run_tiled`` used to re-read and crop the whole file for every tile; this streams the
+    file a chunk at a time, writes each point to the (up to four) tiles that need it, and
+    holds one chunk in memory. Disk use is about 25 bytes per point plus the overlap share.
+    Applies what ``load_cloud`` applies to a read: unit conversion, noise removal, CRS and
+    frame checks, and the geographic-coordinates refusal.
+
+    :param unit: the input's length unit as ``cloud_extent`` resolved it.
+    :param units: the unit the user asked for (``auto`` lets the header's vertical unit count).
+    :param spill_dir: parent folder of the temporary files (default: the system temp folder).
+    :raises InputDataError: unreadable file, longitude/latitude data, conflicting CRS or frames.
+    """
+    import laspy
+
+    from . import inventory as inv
+    from .crs import from_las_header
+    from .errors import InputDataError
+    from .units import METRES_PER_UNIT
+    from .utils import logger
+
+    files = inv.expand_inputs(inputs)
+    if check_frames and len(files) > 1:
+        inv.separate_frames([(p, inv._file_extent(p, None), inv._las_crs(p)) for p in files])
+    infos = []
+    for p in files:
+        try:
+            with laspy.open(str(p)) as fh:
+                infos.append(from_las_header(fh.header))
+        except Exception as exc:
+            raise InputDataError(f"{p.name}: cannot read the LAS/LAZ header: {exc}") from exc
+        if infos[-1].geographic:
+            raise InputDataError(
+                f"{p.name}: coordinates are longitude/latitude ({infos[-1].crs or 'geographic CRS'}). "
+                "Reproject to a projected CRS in metres or feet (e.g. UTM) first, "
+                "e.g. with PDAL or LAStools."
+            )
+    crss = {i.crs for i in infos if i.crs}
+    if len(crss) > 1:
+        raise InputDataError(f"input files use different coordinate systems {sorted(crss)}")
+    z_declared = {i.z_units for i in infos if i.z_units}
+    z_unit = unit if (units not in (None, "", "auto") or not z_declared) else z_declared.pop()
+    if z_unit != unit:
+        logger.warning(f"horizontal units {unit} but vertical units {z_unit} (from header); converting each")
+
+    ncol, nrow = tiles[-1].col + 1, tiles[-1].row + 1
+    size = tiles[0].core[2] - tiles[0].core[0]
+    overlap = tiles[0].core[0] - tiles[0].buffered[0]
+    grid = (tiles[0].core[0], tiles[0].core[1], size, overlap, ncol, nrow)
+    f_xy = METRES_PER_UNIT[unit]
+
+    directory = Path(tempfile.mkdtemp(prefix="fip_tiles_", dir=spill_dir))
+    name = files[0].name if len(files) == 1 else f"{len(files)} files"
+    spill = TileSpill(
+        directory, list(tiles), unit, z_unit, classified=True, keep_noise=keep_noise,
+        meta=dict(name=name, crs=next(iter(crss), None),
+                  crs_wkt=next((i.wkt for i in infos if i.wkt), None), sources=[str(f) for f in files]),
+    )
+    t0 = time.perf_counter()
+    file_classified = []
+    try:
+        for p in files:
+            any_class = False
+            with laspy.open(str(p)) as fh:
+                for chunk in fh.chunk_iterator(int(chunk_size)):
+                    x, y, z = np.asarray(chunk.x), np.asarray(chunk.y), np.asarray(chunk.z)
+                    cls = np.asarray(chunk.classification, dtype=np.uint8)
+                    ok = np.isfinite(x) & np.isfinite(y) & np.isfinite(z)
+                    if not ok.all():
+                        x, y, z, cls = x[ok], y[ok], z[ok], cls[ok]
+                    any_class |= bool(cls.any())  # all-zero = never classified
+                    for index, sel in route_to_tiles(x * f_xy, y * f_xy, grid):
+                        rec = np.empty(sel.size, dtype=_SPILL)
+                        rec["x"], rec["y"], rec["z"], rec["c"] = x[sel], y[sel], z[sel], cls[sel]
+                        with open(spill.path(index), "ab") as out:
+                            out.write(rec.tobytes())
+                        spill.counts[index] += sel.size
+            file_classified.append(any_class)
+    except InputDataError:
+        spill.close()
+        raise
+    except Exception as exc:
+        spill.close()
+        raise InputDataError(f"cannot read LAS/LAZ: {type(exc).__name__}: {exc}") from exc
+    spill.classified = all(file_classified)
+    if any(file_classified) and not spill.classified:
+        logger.warning("only some files are classified; ignoring the classification")
+    logger.info(
+        f"read {name} once and split it into {len(tiles)} tiles in {time.perf_counter() - t0:.1f}s "
+        f"({int(spill.counts.sum()):,} tile points incl. overlap, "
+        f"{spill.counts.sum() * _SPILL.itemsize / 1e9:.1f} GB temporary)"
+    )
+    return spill
+
+
 # --- running the stages tile by tile -------------------------------------------------------
 
 
@@ -169,8 +369,9 @@ def run_tiled(
     """
     Run ``inventory.process_cloud`` on every buffered tile and assemble one result.
 
-    LAS/LAZ inputs are cropped to each tile while reading (peak memory: one buffered tile);
-    other formats are loaded once and sliced. A tile keeps only the records whose (x, y) it
+    LAS/LAZ inputs are read once, split into per-tile spill files and loaded tile by tile (peak
+    memory: one buffered tile; temporary disk: about 25 bytes per point); other formats are
+    loaded once and sliced. A tile keeps only the records whose (x, y) it
     owns; ``dedupe_stems`` then removes a stem fitted twice across a core edge. Tiles with no
     points or no tree clusters are skipped, with the reason in their summary.
 
@@ -179,20 +380,14 @@ def run_tiled(
     :return: (records with global ids 1..N and ``extra["tile"]``, ``extra["tile_tree_id"]``;
         one summary dict per tile: name, core, points, trees, seconds, skipped)
     """
-    import time
-
-
     from . import inventory as inv
-    from .errors import InputDataError, StageError
     from .utils import logger
 
     reader_options = reader_options or {}
     probe = None if (reader or cloud is not None) else cloud_extent(inputs, units)
     whole = cloud
-    file_boxes: list[tuple] = []
     if probe is not None:
         extent, unit = probe
-        file_boxes = _file_boxes(inputs, unit)
     else:
         logger.info(
             "this format cannot be cropped while reading: the whole cloud is loaded once, "
@@ -207,6 +402,26 @@ def run_tiled(
         extent = (float(lo[0]), float(lo[1]), float(hi[0]), float(hi[1]))
     tiles = plan_tiles(extent, size, overlap)
     logger.info(f"{len(tiles)} tiles of {size:g} m with {overlap:g} m overlap")
+    spill = None
+    if whole is None:
+        spill = partition_las(
+            inputs, tiles, unit, units=units, keep_noise=keep_noise, check_frames=check_frames,
+            chunk_size=int(reader_options.get("chunk_size", DEFAULT_CHUNK)),
+        )
+    try:
+        return _run_tiles(tiles, spill, whole, gp, sp, fp, keep_points, center_hints, progress)
+    finally:
+        if spill is not None:
+            spill.close()
+
+
+def _run_tiles(tiles, spill, whole, gp, sp, fp, keep_points, center_hints, progress):
+    """The per-tile loop of :func:`run_tiled`; tiles come from ``spill`` or slice ``whole``."""
+    import time
+
+    from . import inventory as inv
+    from .errors import InputDataError, StageError
+    from .utils import logger
 
     results, summaries = [], []
     for tile_index, t in enumerate(tiles, start=1):
@@ -218,15 +433,7 @@ def run_tiled(
         summaries.append(info)
         try:
             if whole is None:
-                # only the files that reach into this tile: a file with no points in the crop
-                # box makes the reader fail, which would drop the whole tile
-                files = [f for f, box in file_boxes if _overlaps(box, t.buffered)]
-                if not files:
-                    raise InputDataError("no points to process in this tile")
-                tile_cloud = inv.load_cloud(
-                    files, reader=reader, units=units, crop=crop_box(t, unit),
-                    keep_noise=keep_noise, check_frames=check_frames, **reader_options,
-                )
+                tile_cloud = spill.load(t)
                 xyz, cls = tile_cloud.xyz, tile_cloud.classification
             else:
                 x0, y0, x1, y1 = t.buffered
@@ -249,6 +456,8 @@ def run_tiled(
             records = inv.process_cloud(
                 xyz, cls, gp, sp, fp, keep_points=keep_points, center_hints=tile_hints
             )
+            if spill is not None:
+                spill.release(t)
         except (InputDataError, StageError) as exc:
             if not _empty_tile(exc):
                 # out of memory, a read error, a units/CRS conflict: never a partial result

@@ -243,7 +243,6 @@ def run_tiled_canopy_screen(
         raise InputDataError("automatic canopy tiling requires LAS/LAZ input files")
     extent, source_units = probe
     tiles = tiling.plan_tiles(extent, tile_size, overlap)
-    boxes = tiling._file_boxes(inputs, source_units)
     meta = tiling.input_metadata(inputs) or {}
     candidates: list[tuple[str, np.ndarray]] = []
     total_points = 0
@@ -253,45 +252,46 @@ def run_tiled_canopy_screen(
         f"airborne canopy auto-tiling: {len(tiles)} tiles, {tile_size:g} m cores, "
         f"{overlap:g} m overlap"
     )
-    for index, tile in enumerate(tiles, start=1):
-        progress.progress((index - 1) / len(tiles), f"reading canopy tile {index}/{len(tiles)}…")
-        files = [p for p, box in boxes if tiling._overlaps(box, tile.buffered)]
-        if not files:
-            skipped += 1
-            continue
-        try:
-            cloud = inv.load_cloud(
-                files, units=units, crop=tiling.crop_box(tile, source_units),
-                **(reader_options or {}),
+    spill = tiling.partition_las(
+        inputs, tiles, source_units, units=units,
+        chunk_size=int((reader_options or {}).get("chunk_size", tiling.DEFAULT_CHUNK)),
+    )
+    try:
+        for index, tile in enumerate(tiles, start=1):
+            progress.progress((index - 1) / len(tiles), f"reading canopy tile {index}/{len(tiles)}…")
+            try:
+                cloud = spill.load(tile)
+                spill.release(tile)  # the points are in memory now; free the disk
+            except (InputDataError, inv.StageError) as exc:
+                if tiling._empty_tile(exc):
+                    skipped += 1
+                    continue
+                raise
+            total_points += len(cloud.xyz)
+            classified |= cloud.classification is not None
+
+            class TileProgress:
+                def progress(self, fraction, text):
+                    overall = (index - 1 + float(fraction)) / len(tiles)
+                    progress.progress(overall, f"tile {index}/{len(tiles)}: {text}")
+
+            tile_seg = run_segmentation(cloud, gp, sp, TileProgress(), mode="airborne_screen")
+            # The tile buffer gives edge crowns context. Assign each candidate to one tile by
+            # its canopy-point median, avoiding duplicate results from neighbouring buffers.
+            x0, y0, x1, y1 = tile.core
+            for points in tile_seg["trees"].values():
+                peak = points[:, 2] >= np.percentile(points[:, 2], 98)
+                x, y = np.median(points[peak, :2], axis=0)
+                owns_x = (tile.col == 0 or x >= x0) and (tile.last_col or x < x1)
+                owns_y = (tile.row == 0 or y >= y0) and (tile.last_row or y < y1)
+                if owns_x and owns_y:
+                    candidates.append((tile.name, points))
+            logger.info(
+                f"canopy tile {tile.name}: {len(cloud.xyz):,} points, "
+                f"{len(tile_seg['trees'])} local candidates, {len(candidates)} core-owned candidates"
             )
-        except (InputDataError, inv.StageError) as exc:
-            if tiling._empty_tile(exc):
-                skipped += 1
-                continue
-            raise
-        total_points += len(cloud.xyz)
-        classified |= cloud.classification is not None
-
-        class TileProgress:
-            def progress(self, fraction, text):
-                overall = (index - 1 + float(fraction)) / len(tiles)
-                progress.progress(overall, f"tile {index}/{len(tiles)}: {text}")
-
-        tile_seg = run_segmentation(cloud, gp, sp, TileProgress(), mode="airborne_screen")
-        # The tile buffer gives edge crowns context. Assign each candidate to one tile by
-        # its canopy-point median, avoiding duplicate results from neighbouring buffers.
-        x0, y0, x1, y1 = tile.core
-        for points in tile_seg["trees"].values():
-            peak = points[:, 2] >= np.percentile(points[:, 2], 98)
-            x, y = np.median(points[peak, :2], axis=0)
-            owns_x = (tile.col == 0 or x >= x0) and (tile.last_col or x < x1)
-            owns_y = (tile.row == 0 or y >= y0) and (tile.last_row or y < y1)
-            if owns_x and owns_y:
-                candidates.append((tile.name, points))
-        logger.info(
-            f"canopy tile {tile.name}: {len(cloud.xyz):,} points, "
-            f"{len(tile_seg['trees'])} local candidates, {len(candidates)} core-owned candidates"
-        )
+    finally:
+        spill.close()
     # A crown close to a tile edge can have slightly different medians in adjacent
     # buffered runs. Merge only cross-tile candidates whose centers nearly coincide;
     # keep same-tile close candidates separate so dense stands are not collapsed.
@@ -926,46 +926,46 @@ def sidebar_fit(mode: str = "stem_inventory") -> FitParams | None:
             disabled=not split,
             help="Points further apart than this (in XY, within the band) belong to different stems.",
         )
+    explicit = dict(
+        breast_height=bh,
+        band_half_width=hw,
+        confidence=conf,
+        ci_method=method,
+        model_sd=model_sd_cm / 100,
+        dbh_offset=float(max(-0.02, min(0.02, dbh_offset_m))),
+        inlier_tolerance=tol / 100,
+        kernel_scale=kernel / 100,
+        max_radius=rmax / 200,
+        max_tilt_deg=tilt,
+        ransac_iterations=iters,
+        n_bootstrap=nboot,
+        min_arc_coverage=cov,
+        ovality_sd=ovality / 100,
+        complete_partial_stems=complete,
+        reject_non_stems=trunk_check,
+        reject_roof_posts=roof,
+        correct_ground_offset=corr_ground,
+        min_top_above_breast_height=float(st.session_state["f_minh"]),
+        min_stem_dominance=float(st.session_state["f_dom"]),
+        min_stem_continuity=float(continuity) / 100,
+        max_interior_fraction=float(st.session_state["f_interior"]),
+        stem_check_top=float(st.session_state["f_checktop"]),
+        pole_action=st.session_state["f_pole"],
+        short_action=st.session_state["f_short"],
+        min_surface_density=float(density),
+        min_dbh=float(min_dbh_m),
+        max_band_half_width=max(max_hw, hw),
+        max_relative_ci_width=relw / 100,
+        min_inlier_ratio=inl,
+        split_stems=split,
+        stem_gap=gap / 100,
+    )
+    # profile settings without a widget; never let one collide with an explicit keyword
+    extra = {
+        k: v for k, v in st.session_state.get("profile_extra", {}).items() if k not in explicit
+    }
     try:
-        return FitParams(
-            breast_height=bh,
-            band_half_width=hw,
-            confidence=conf,
-            ci_method=method,
-            model_sd=model_sd_cm / 100,
-            dbh_offset=float(max(-0.02, min(0.02, dbh_offset_m))),
-            inlier_tolerance=tol / 100,
-            kernel_scale=kernel / 100,
-            max_radius=rmax / 200,
-            max_tilt_deg=tilt,
-            ransac_iterations=iters,
-            n_bootstrap=nboot,
-            min_arc_coverage=cov,
-            ovality_sd=ovality / 100,
-            complete_partial_stems=complete,
-            reject_non_stems=trunk_check,
-            reject_roof_posts=roof,
-            correct_ground_offset=corr_ground,
-            min_top_above_breast_height=float(st.session_state["f_minh"]),
-            min_stem_dominance=float(st.session_state["f_dom"]),
-            min_stem_continuity=float(continuity) / 100,
-            max_interior_fraction=float(st.session_state["f_interior"]),
-            stem_check_top=float(st.session_state["f_checktop"]),
-            pole_action=st.session_state["f_pole"],
-            short_action=st.session_state["f_short"],
-            min_surface_density=float(density),
-            min_dbh=float(min_dbh_m),
-            max_band_half_width=max(max_hw, hw),
-            max_relative_ci_width=relw / 100,
-            min_inlier_ratio=inl,
-            split_stems=split,
-            stem_gap=gap / 100,
-            **{
-                k: v
-                for k, v in st.session_state.get("profile_extra", {}).items()
-                if k != "max_band_half_width"
-            },
-        )
+        return FitParams(**explicit, **extra)
     except FIPError as exc:
         s.error(str(exc))
         return None
@@ -1920,6 +1920,9 @@ def main():
                 "rejection reasons below and inspect several candidate point clusters before "
                 "changing fitting limits."
             )
+    crown_fit = inv.airborne_crown_fit_check(records)
+    if crown_fit:
+        st.warning(inv.airborne_suggestion(crown_fit))
     summary_row(df, seg["extent"], seg.get("truth"), U)
     rejection_panel(records)
 

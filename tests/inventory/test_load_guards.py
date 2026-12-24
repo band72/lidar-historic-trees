@@ -130,3 +130,18 @@ def test_las_runs_are_refused_from_the_headers_before_reading(tmp_path, monkeypa
     monkeypatch.setattr(LasReader, "read", no_read)
     with pytest.raises(InputDataError, match="fip merge"):
         inv.load_cloud(d)
+
+
+def test_no_memory_check_also_skips_the_neighbour_array_guard(monkeypatch):
+    """The k-NN guard stopped runs that --no-memory-check was meant to let through."""
+    from forest_inventory_pipeline import inventory as inv
+
+    monkeypatch.setattr(guards, "available_memory_bytes", lambda: 2**20)
+    monkeypatch.setattr(inv, "check_knn_memory", guards.check_knn_memory)
+    xyz = make_plot(n_trees=4, seed=3).points
+    ground, non_ground = inv.segment_ground(xyz, inv.GroundParams())
+    norm = inv.normalize_heights(ground, non_ground, inv.GroundParams())
+    with pytest.raises(InputDataError, match="neighbour arrays"):
+        inv.segment_trees(norm, inv.SegmentParams())
+    pts, labels = inv.segment_trees(norm, inv.SegmentParams(memory_check=False))
+    assert (labels >= 0).any()

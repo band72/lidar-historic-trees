@@ -39,7 +39,7 @@ def test_limits(size, overlap):
 
 # --- extent and crop boxes from file headers ------------------------------------------------
 
-from test_import_export import WKT_SPCS_USFT, write_las  # noqa: E402
+from test_import_export import WKT_SPCS_USFT, las_usft, plot, write_las  # noqa: E402,F401
 
 US_FT = 1200 / 3937
 
@@ -272,18 +272,90 @@ def test_out_of_memory_in_a_tile_stops_the_run(tmp_path, monkeypatch):
         tiling.run_tiled([path], 20.0, 6.0, GP, SP, FP)
 
 
-def test_read_errors_in_a_tile_stop_the_run(tmp_path, monkeypatch):
+def test_read_errors_stop_the_run(tmp_path, monkeypatch):
+    """A failing read is raised, not skipped as an empty tile (the file is now read once)."""
     path, _ = _plot(tmp_path)
     from forest_inventory_pipeline.errors import InputDataError
 
-    real, calls = inv.load_cloud, []
+    real, calls = tiling.route_to_tiles, []
 
-    def bad(*a, **k):  # only the second tile's read fails
+    def bad(*a, **k):  # only the second chunk fails
         calls.append(1)
         if len(calls) == 2:
             raise InputDataError("plot.las: cannot read LAS/LAZ: corrupt chunk")
         return real(*a, **k)
 
-    monkeypatch.setattr(inv, "load_cloud", bad)
+    monkeypatch.setattr(tiling, "route_to_tiles", bad)
     with pytest.raises(InputDataError, match="corrupt chunk"):
-        tiling.run_tiled([path], 20.0, 6.0, GP, SP, FP)
+        tiling.run_tiled([path], 20.0, 6.0, GP, SP, FP, reader_options={"chunk_size": 50_000})
+    assert not list(tmp_path.glob("fip_tiles_*")) and len(calls) == 2
+
+
+# --- single-pass partition ---------------------------------------------------------------
+
+
+def test_routing_matches_every_buffered_box():
+    tiles = tiling.plan_tiles((0, 0, 100, 70), 30.0, 8.0)
+    grid = (0.0, 0.0, 30.0, 8.0, 4, 3)
+    rng = np.random.default_rng(1)
+    pts = np.vstack([rng.uniform([-3, -3], [103, 73], (3000, 2)),
+                     [[30, 30], [22, 22], [38, 38], [100, 70], [0, 0], [-8, -8], [108, 78]]])
+    got = {i: set() for i in range(len(tiles))}
+    for index, sel in tiling.route_to_tiles(pts[:, 0], pts[:, 1], grid):
+        got[index] |= set(int(i) for i in sel)
+    for i, t in enumerate(tiles):
+        x0, y0, x1, y1 = t.buffered
+        want = {j for j, (x, y) in enumerate(pts) if x0 <= x <= x1 and y0 <= y <= y1}
+        # points beyond the outer edge belong to the outer tile only through its buffer
+        assert got[i] == want, (t.name, sorted(got[i] ^ want)[:5])
+    per_point = np.zeros(len(pts), int)
+    for sel in got.values():
+        for j in sel:
+            per_point[j] += 1
+    assert per_point.max() <= 4
+
+
+def test_partition_equals_cropping_every_tile(tmp_path):
+    """Each tile's points are exactly what the old per-tile cropped read returned."""
+    path, _ = _plot(tmp_path)
+    ext, _ = tiling.cloud_extent([path])
+    tiles = tiling.plan_tiles(ext, 20.0, 6.0)
+    spill = tiling.partition_las([path], tiles, "m", chunk_size=40_000)
+    try:
+        for t in tiles:
+            want = inv.load_cloud(path, crop=tiling.crop_box(t, "m"))
+            got = spill.load(t)
+            key = lambda a: a[np.lexsort(a.T)]  # noqa: E731
+            assert len(got.xyz) == len(want.xyz), t.name
+            np.testing.assert_allclose(key(got.xyz), key(want.xyz), atol=1e-6)
+    finally:
+        spill.close()
+    assert not spill.directory.exists()
+
+
+def test_partition_reads_the_file_once(tmp_path, monkeypatch):
+    path, _ = _plot(tmp_path)
+    import laspy
+
+    opened = []
+    real = laspy.open
+    monkeypatch.setattr(laspy, "open", lambda *a, **k: (opened.append(a[0]), real(*a, **k))[1])
+    tiling.run_tiled([path], 20.0, 6.0, GP, SP, FP)
+    # header probes, then one streaming read of the data; never one read per tile
+    assert len(opened) <= 4, opened
+
+
+def test_partition_keeps_feet_classes_and_drops_noise(las_usft):  # noqa: F811
+    path = las_usft
+    ext, unit = tiling.cloud_extent([path])
+    tiles = tiling.plan_tiles(ext, 20.0, 6.0)
+    spill = tiling.partition_las([path], tiles, unit)
+    try:
+        whole = inv.load_cloud(path)
+        got = [spill.load(t) for t in tiles if spill.counts[tiles.index(t)]]
+        assert all(g.units == "us_ft" and g.classification is not None for g in got)
+        assert all(g.xyz[:, 2].max() < whole.xyz[:, 2].max() + 1e-6 for g in got)  # noise gone
+        assert sum(int((g.classification == 18).sum()) for g in got) == 0
+        assert got[0].crs == whole.crs
+    finally:
+        spill.close()

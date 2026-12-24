@@ -26,26 +26,6 @@ It builds on the ICRA 2024 research code [PRBonn/forest_inventory_pipeline](http
 
 ---
 
-## Roadmap & Status
-
-| Done | Category | Item | Notes |
-| :---: | :--- | :--- | :--- |
-| `[x]` | **v0.1.14** | Package Versioning (`v0.1.14`) | Bumped `pyproject.toml`, exported `__version__`, updated `software_version()`. |
-| `[x]` | **v0.1.14** | Vertical Continuity Check in `split_multi_stem()` | Requires supporting points outside the breast-height band. |
-| `[x]` | **v0.1.14** | Wider Deduplication for `visible width` Fits | `dedupe_stems()` merges partial-arc fits within `1.5 * max(r_i, r_j)`. |
-| `[x]` | **v0.1.14** | Ground-Offset Auto-Correction (`correct_ground_offset`) | Re-fits stems against the local 3 m L1 plane when enabled. |
-| `[x]` | **Detection** | Restrict 2D Quickshift++ Core Finding to Lower Trunk | `project_2d_then_cluster_3d()` uses `1.0–2.2 m` sub-slice. |
-| `[x]` | **Detection** | PCA-Weighted 2D RANSAC Seeds (`fit.pca_seed_filter`) | Weights vertical, linear neighborhoods higher in `ransac_circle()`. |
-| `[x]` | **Detection** | Distance-Adaptive `min_surface_density` | Adjusts density threshold by local nearest-neighbor spacing. |
-| `[x]` | **Review** | Preflight LAS/LAZ Memory Before Full Reads | Estimates memory from LAS/LAZ headers in `guards.py` / `fip.py`. |
-| `[x]` | **Review** | Offer WGS84 GeoJSON (`-E geojson.to_wgs84=true`) | Added RFC 7946 CRS84 longitude/latitude export. |
-| `[x]` | **Review** | Verify Eigen Source Archive | Pinned SHA-256 in `cpp/3rdparty/eigen/eigen.cmake`. |
-| `[x]` | **Review** | Include Python 3.11 in CI | Added Python 3.11 to `.github/workflows/ci.yml`. |
-| `[x]` | **Review** | Split Oversized Application Modules | Extracted `results_view.py`, `splats.py`, and `panels.py`. |
-| `[ ]` | **Review** | Validate DBH CI Coverage on Held-Out Field Data | Requires external field tape DBH reference data. |
-
----
-
 ## Contents
 
 1. [Install](#1-install): Windows, Linux, from source, Docker
@@ -59,7 +39,7 @@ It builds on the ICRA 2024 research code [PRBonn/forest_inventory_pipeline](http
 9. [Calibrating the confidence interval](#9-calibrating-the-confidence-interval)
 10. [Plugins](#10-plugins)
 11. [Troubleshooting](#11-troubleshooting)
-12. [Development](#12-development)
+12. [Development and roadmap](#12-development)
 13. [Citation and license](#citation)
 
 ---
@@ -68,7 +48,7 @@ It builds on the ICRA 2024 research code [PRBonn/forest_inventory_pipeline](http
 
 ### Windows 10 / 11 (64-bit)
 
-1. Download **[LiDAR-Tree-Inventory-0.1.4-windows-x64-setup.exe](https://github.com/band72/lidar-historic-trees/releases/download/v0.1.4/LiDAR-Tree-Inventory-0.1.4-windows-x64-setup.exe)** from the [latest release](https://github.com/band72/lidar-historic-trees/releases/latest).
+1. Download **`LiDAR-Tree-Inventory-<version>-windows-x64-setup.exe`** from the [latest release](https://github.com/band72/lidar-historic-trees/releases/latest).
 2. Run it. No administrator rights are needed: it installs for your user by default. On the first screen you can choose *Install for all users* instead, which needs admin.
 3. Optional tasks during setup:
    - **Create a desktop shortcut**
@@ -84,10 +64,11 @@ Uninstall from *Settings → Apps*, or with *Uninstall LiDAR Tree Inventory* in 
 Requires glibc 2.35 or newer: Ubuntu 22.04+, Debian 12+, Fedora 36+, Linux Mint 21+ and similar. Everything else is bundled, so you don't need Python.
 
 ```bash
-# download (or use the link on the release page)
-wget https://github.com/band72/lidar-historic-trees/releases/download/v0.1.4/LiDAR-Tree-Inventory-0.1.4-linux-x86_64.tar.gz
-tar xzf LiDAR-Tree-Inventory-0.1.4-linux-x86_64.tar.gz
-cd LiDAR-Tree-Inventory-0.1.4-linux-x86_64
+# VERSION: the number of the latest release (github.com/band72/lidar-historic-trees/releases/latest)
+VERSION=0.1.13
+wget https://github.com/band72/lidar-historic-trees/releases/download/v$VERSION/LiDAR-Tree-Inventory-$VERSION-linux-x86_64.tar.gz
+tar xzf LiDAR-Tree-Inventory-$VERSION-linux-x86_64.tar.gz
+cd LiDAR-Tree-Inventory-$VERSION-linux-x86_64
 ./install.sh                 # for your user, no root needed
 # or: sudo ./install.sh --system    (all users, installs to /opt)
 ```
@@ -277,6 +258,7 @@ Ground and segmentation changes apply when you press **Run tree extraction**; fi
 | Clear Forest | Open understory, many straight stems close together | Stems split at a 10 cm gap; ground rigidness 2 | ⚠ Untested: no forest segment yet |
 | Tall Wide Trees | Tall trees with wide crowns | Trunk checked up to 3.5 m; DBH up to 2 m; trunk density × 2/3 | ◐ Its 1 m ground cloth was tested alone (+4/-5, one real tree lost) and dropped; the rest untested |
 | Large DBH Trees | Big old and heritage trees | DBH up to 3 m; 30 cm stem gap; 6 % non-roundness; lean up to 30°; trunk density × 0.5; short objects **rejected**; minimum DBH 20 cm | ✓ Segment 360-480 s: kept 83 of the 88 trees of 20 cm or more; of its 8 additions 5 were real trees, 1 a shrub (now rejected), 2 poles fitted with large circles (flagged) |
+| Veteran / 59 in+ Historic | Ancient and hollow veteran trees (1.5 m DBH and up) | DBH up to 4 m; minimum DBH 1 m; 35 cm stem gap; 8 % non-roundness; lean up to 30°; hollow interiors allowed (35 %); local ground correction on; trunk density × 0.5; short objects **rejected** | ⚠ Untested: reasoned values |
 
 | Scanner | Changes | Evidence |
 |---|---|---|
@@ -292,6 +274,8 @@ None of the profiles changes the segmentation's cluster size beyond *Isolated Tr
 In the app, choose **Airborne canopy screening + DBH attempt** under *Find trees*. The canopy pass first segments candidates in the selected height range (default 5–30 m). For each candidate, it estimates a horizontal center from the highest 2 % of returns. A separate stem pass segments returns from 1–4 m above ground; canopy-height returns are excluded from the DBH fit. A canopy center within 2 m of a low-height stem cluster is used to seed the full-height tapered fit. The lower returns refine the center and estimate the radius at breast height. A distant canopy peak is not forced onto a stem cluster. Canopy and stem candidate IDs are independent and are not guaranteed to correspond one-to-one.
 
 The user-saved **Airborne (relaxed stems)** profile in this installation enables the full-height taper fit, raises the maximum stem radius and tilt, lowers the assumed point density, and disables the trunk screen. This is an experimental recovery mode: it may produce estimates when the breast-height band is sparse, but can also fit branches or clutter. Review warning fits carefully; they are candidates for inspection, not validated DBH. On one exploratory USGS airborne crop, 9 of 11 stem candidates received estimates, all with warnings and weak trunk-surface support. That single crop is not an accuracy benchmark. Typical airborne LiDAR may still lack enough trunk returns for reliable DBH.
+
+**Automatic hint.** If you run the normal stem inventory on such data, the program notices: when more than 90 % of at least five fitted trees carry warnings and their median DBH is over 1 m, the app shows a warning (and `fip inventory` logs one) suggesting this workflow. That pattern means crowns or clutter were fitted as stems.
 
 **Pole and shrub checks** (sidebar, under *3 · Fit stems*): a bare column seen to 4 m or more with almost nothing around it (`pole_*`), and an object under 3.6 m with a DBH of 30 cm or more (`short_*`), can each be **flagged** for review (default), **rejected**, or switched **off**. For a pine stand, set the bare-column check to flag or off: a vehicle lidar cannot tell a pole from a tall trunk whose crown is above its view.
 
@@ -384,7 +368,7 @@ fip inventory INPUT... [options]     # one or more files, or a folder of tiles
 | `--confidence P` | Override the confidence level, e.g. `0.9` |
 | `--ci-method analytic\|bootstrap` | Override the CI method |
 | `--same-frame` | Several files without a coordinate system that each start at (0, 0) are refused as separate SLAM runs; use this when they really share one frame |
-| `--no-memory-check` | Process even when the estimated memory need (about 220 bytes per point) exceeds the memory available |
+| `--no-memory-check` | Process even when the estimated memory need (about 220 bytes per point, or the clustering step's neighbour arrays) exceeds the memory available |
 | `--tile SIZE` | Process a large cloud as square tiles of `SIZE` m (at least 20), each with an overlap buffer, and write one result ([details](#large-clouds-tiles)) |
 | `--tile-overlap M` | Buffer around each tile, in m (default 10; at least 5, less than half the tile) |
 | `--profile NAME` | Start from a [site profile](#site-profile-and-scanner) (`"Roadside / Farmstead"`, `Shrubs`, ..., or one you saved); `-c` files and other options override its values. Recorded in `run.json` |
@@ -427,7 +411,7 @@ fip inventory big.laz -o out --tile 60 --tile-overlap 15
 
 The cloud's extent is divided into square tiles of `SIZE` m. Each tile is processed (ground, heights, segmentation, fit) over the tile plus an overlap buffer on every side, and keeps only the trees whose stem centre lies in the tile itself, so every tree is measured with its surroundings and counted once. A stem fitted twice across a tile edge is removed as a duplicate. The result is the usual set of files: `trees.csv` gains the columns `tile` (e.g. `r2c3`) and `tile_tree_id`, and `run.json` lists every tile with its points, trees, run time and, for a skipped tile (no points, or only an edge of the cloud), the reason.
 
-- **Memory.** LAS/LAZ files are cropped while reading, so memory is that of one tile with its buffer. Other formats (PLY, NPY, text, ROS bags) cannot be cropped while reading: they are loaded once, then processed tile by tile, which still keeps the ground filtering and segmentation per tile.
+- **Memory and disk.** A LAS/LAZ file is read **once**, a chunk at a time, and its points are split into one temporary file per tile (about 25 bytes per point, plus the overlap share; 4-5 times faster to read than cropping the file again for every tile, and the gain grows with the number of tiles). Each tile is then loaded from its own file, so memory is that of one tile with its buffer. The temporary files go to the system temp folder (set `TMPDIR` to use a bigger disk) and are deleted afterwards. Other formats (PLY, NPY, text, ROS bags) cannot be read in chunks: they are loaded once, then processed tile by tile, which still keeps the ground filtering and segmentation per tile.
 - **The overlap** must cover everything a tree's measurement looks at: its cluster in the 1-4 m slice, and 3 m around the stem for the roof and crown checks. 10 m does for most trees; raise it for very wide crowns. A tree whose cluster reaches farther than the overlap from its stem may be measured differently near a tile edge.
 - `--tile` cannot be combined with `--crop`.
 - **Tiled results are close to, not identical with, an untiled run.** The ground filter fits its cloth to the extent it is given, so each tile's ground model differs from the whole cloud's: by a few mm for most trees, but by 1.1-1.9 m under three trees of the test segment (for the one checked, the untiled run was the wrong one). The DBH of messy, one-sided stems responds to such changes: several changed by 7-23 cm at the same position. On segment 360-480 s of the test drive (45 M points, 60 m tiles): peak memory 6.9 GB → 3.9 GB, run time 2:41 → 4:19 (buffers are processed twice); 88 of the 107 untiled trees matched within 0.3 ft and 1 cm of DBH, 103 trees in total. The differences were spread over the tiles, not at their edges, so the overlap is not the cause. Use the largest tiles memory allows, and check trees whose `ground_z` differs from their neighbours'.
@@ -789,6 +773,8 @@ fit:
   min_arc_coverage: 0.6     # stems scanned from fewer sides than this are flagged
   complete_partial_stems: false  # true: measure flagged stems over a taller window to see more of the circle
   full_height_taper: false  # experimental: fit all points in the segmented stem-height slice
+  pca_seed_filter: false    # bias the RANSAC seeds toward vertical, linear neighbourhoods
+  adaptive_surface_density: false  # scale min_surface_density with the local point spacing
   ovality_sd: 0.03          # assumed stem non-roundness; widens intervals of partly seen stems
 ```
 
@@ -800,7 +786,7 @@ Invalid values are rejected with a message naming the setting and its valid rang
 
 1. **Ground.** The Cloth Simulation Filter separates ground points. A refinement step then removes stem bases that CSF labelled as ground. Without it, the terrain under each tree is lifted (about 0.4 m in tests), which moves the "1.3 m" band up the stem and biases DBH low on tapered stems.
 2. **Height normalization.** Each point's height above the interpolated terrain is computed (inverse-distance weighting). The x and y coordinates are not changed.
-3. **Tree segmentation.** Quickshift++ clusters a height slice into tree instances, as in the original paper. If a cluster contains several stems at breast height (merged trees), they are split apart, and duplicate estimates of one stem are removed.
+3. **Tree segmentation.** Quickshift++ clusters a height slice into tree instances, as in the original paper. Its cluster cores are found on the lower trunk only (1.0-2.2 m), where crowns do not yet supply large dense regions that pull neighbouring stems together; the stem above each core follows the lower stem beneath it. If a cluster contains several stems at breast height (merged trees), they are split apart, and duplicate estimates of one stem are removed.
 4. **Stem fit at breast height.** Only points in the band (breast height ± half-width) are used. A 3-point circle RANSAC gives a robust first guess. A robust Levenberg–Marquardt fit (Geman–McClure kernel, so branches and clutter are down-weighted) then refines a slightly tilted cylinder: centre, lean in two directions, and radius. DBH = 2 × radius.
 5. **Confidence interval.**
    - **analytic**: a *cluster-robust* covariance of the fit, using angular sectors of the stem as clusters, with a Student-t interval. Neighbouring LiDAR points aren't independent (bark texture, non-round stems, scan lines). Treating them as independent would make the interval far too narrow, and sector clustering accounts for that. It's instant.
@@ -827,8 +813,6 @@ Invalid values are rejected with a message naming the setting and its valid rang
 
 On synthetic plots with known truth (5 plots × 30 trees): all 150 trees found, no false detections, DBH RMSE about 0.25 cm, and the 95 % interval contained the true DBH for every tree. **Real scans have larger errors, so calibrate before relying on the intervals.**
 
----
-
 ### Tested on real data
 
 The pipeline has been run on a real 11-minute drive at a rural site in north Florida (vehicle-mounted Ouster 64-beam lidar, standalone GNSS), stitched in six segments and merged into one map of **260 trees**. No field DBH exists yet, so these are plausibility checks, not accuracy figures. Image review of the results is what shaped the trunk check, the roof check, the lower-bound DBH for narrow strips, and the merging of segments.
@@ -844,6 +828,8 @@ When the scan sees only one side of a trunk, the program still measures it, says
 What to do: scan from at least two sides where you can; review the flagged trees (filter by `warning`, or sort by `arc_coverage`); and tape-measure some of them for [calibration](#9-calibrating-the-confidence-interval).
 
 **[The simulations behind this, the settings and the limits →](docs/partly_visible_stems.md)**
+
+---
 
 ## 9. Calibrating the confidence interval
 
@@ -893,6 +879,7 @@ The `plugins/` folder includes an example metric (`girth_metric.py`: stem circum
 | **One tree split into several** | Raise `k` or `beta` |
 | **Many `failed` trees: "only N points in the breast-height band"** | Sparse stems: widen the band (`band_half_width`) or lower `min_band_points` |
 | **Airborne stem pass rejects every candidate** | In the app, choose *Airborne canopy screening + DBH attempt* and **Drone (UAV)**. A saved relaxed profile can enable `full_height_taper` and loosen the stem checks. The full-height fit can use returns across 1–4 m when the breast-height band is sparse. Check `dbh_method` and `message`; warning fits may be unreliable, and no setting can recover trunk detail absent from the cloud |
+| **Nearly every tree is a `warning` and the median DBH is over 1 m** | The scan has no usable trunks (typically sparse airborne LiDAR), so crowns or clutter were fitted as stems. Use the *Airborne canopy screening + DBH attempt* workflow ([details](#airborne-canopy-screening-and-stem-attempt)), or check that the cloud shows stems at breast height |
 | **Many `warning: low arc coverage`** | The stems were scanned from one side (less than 60 % of the circumference). Their intervals are already widened for this, but strongly oval stems can still be off by more: see [Stems that are only partly visible](#stems-that-are-only-partly-visible). Scan from more positions |
 | **Half the trunk is missing in the scan** | It is measured, flagged `warning` and given a wider interval. If the scanner moved, `--complete-partial` can complete it from other heights; see [Stems that are only partly visible](#stems-that-are-only-partly-visible) |
 | **Results are off by about 3.3×** | The cloud is in feet: use `--units ft` (or `us_ft`), or set *Point cloud units* in the app |
@@ -920,7 +907,7 @@ pip install -e ".[test,app,las]" rosbags ruff
 make check        # lint, the test suite under CI's settings, and the accuracy benchmark
 ```
 
-`make check` runs what CI and the release build run; do it before tagging a release. Its parts: `make lint` (ruff on this project's modules), `LOG_LEVEL=warn pytest -q tests` (fitting, intervals, readers, exports, plugins, real-data fixtures, end-to-end, web app), and `python scripts/evaluation/benchmark_synthetic.py` (accuracy against known truth; exits 1 on a regression).
+`make check` runs what CI and the release build run; do it before tagging a release. When building the installer locally, pass `--clean` to PyInstaller (see [packaging/README.md](packaging/README.md)). Its parts: `make lint` (ruff on this project's modules), `LOG_LEVEL=warn pytest -q tests` (fitting, intervals, readers, exports, plugins, real-data fixtures, end-to-end, web app), and `python scripts/evaluation/benchmark_synthetic.py` (accuracy against known truth; exits 1 on a regression).
 
 | Folder | Contents |
 |---|---|
@@ -932,7 +919,18 @@ make check        # lint, the test suite under CI's settings, and the accuracy b
 | `tests/` | pytest suite |
 | `.claude/agents/` | Claude Code subagents for testing, measurement review, plugin building and data inspection |
 
-**CI**: every push runs the tests on Linux (Python 3.10 and 3.12) and Windows (Python 3.12). A **weekly health check** (Mondays) reruns the tests and the accuracy benchmark with the latest dependency versions and audits them for known vulnerabilities. **Releases**: pushing a `vX.Y.Z` tag builds both installers on GitHub Actions, tests them (test suite, frozen self-test, a silent install and uninstall), and publishes a GitHub Release with checksums.
+**CI**: every push runs the tests on Linux (Python 3.10, 3.11 and 3.12) and Windows (Python 3.12). A **weekly health check** (Mondays) reruns the tests and the accuracy benchmark with the latest dependency versions and audits them for known vulnerabilities. **Releases**: pushing a `vX.Y.Z` tag builds both installers on GitHub Actions, tests them (test suite, frozen self-test, a silent install and uninstall), and publishes a GitHub Release with checksums.
+
+### Roadmap
+
+The full list, with the reasoning behind each item, is in [TODO.md](TODO.md).
+
+| Status | Item |
+| :---: | :--- |
+| open | **Validate the DBH confidence interval on held-out field data.** `fip calibrate` already reports error and coverage by arc-coverage and DBH strata; checking it across scanners and species needs tape-measured reference trees |
+| done | Stem-fit robustness: vertical-continuity check when splitting stems, wider de-duplication of lower-bound fits, ground-offset auto-correction, PCA-weighted RANSAC seeds, distance-adaptive surface density |
+| done | Segmentation: cluster cores on the lower trunk, with the stem above following them; reading a LAS/LAZ file once when tiling |
+| done | Safety and interoperability: LAS/LAZ memory preflight, WGS84 GeoJSON, pinned Eigen checksum, Python 3.11 in CI, split application modules, airborne crown-fit hint |
 
 ---
 

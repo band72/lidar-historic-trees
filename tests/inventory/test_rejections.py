@@ -52,3 +52,32 @@ def test_cli_logs_the_rejection_summary(tmp_path):
                          env={**os.environ, "COLUMNS": "250", "LOG_LEVEL": "info"})
     assert res.returncode == 0, res.stdout + res.stderr
     assert "rejected" in res.stdout and "why:" in res.stdout
+
+
+# --- airborne crown-fit guard ------------------------------------------------------------
+
+
+def _fit(tid, status, dbh):
+    r = rec(tid, status)
+    r.dbh = dbh
+    return r
+
+
+def test_airborne_crown_fit_is_detected():
+    """The USGS airborne run: every fit a warning, mean DBH 90.7 in (2.3 m)."""
+    recs = [_fit(i, "warning", 2.3 + 0.01 * i) for i in range(8)] + [rec(99, "failed")]
+    check = inv.airborne_crown_fit_check(recs)
+    assert check and check["fitted"] == 8 and check["warning_share"] == 1.0
+    assert check["median_dbh_m"] > 2.0
+    assert "Airborne canopy screening" in inv.airborne_suggestion(check)
+
+
+def test_ordinary_runs_are_not_flagged():
+    big_ok = [_fit(i, "ok", 1.5) for i in range(10)]
+    assert inv.airborne_crown_fit_check(big_ok) is None  # big trees, but measured fine
+    small_warn = [_fit(i, "warning", 0.3) for i in range(10)]
+    assert inv.airborne_crown_fit_check(small_warn) is None  # all warnings, plausible DBH
+    mixed = [_fit(i, "warning", 1.5) for i in range(9)] + [_fit(9, "ok", 1.5)]
+    assert inv.airborne_crown_fit_check(mixed) is None  # 90 % is not "more than 90 %"
+    assert inv.airborne_crown_fit_check([_fit(i, "warning", 2.0) for i in range(4)]) is None  # too few
+    assert inv.airborne_crown_fit_check([]) is None
