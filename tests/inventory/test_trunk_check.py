@@ -116,3 +116,21 @@ def test_minimum_dbh():
     assert fit_stem(pts, FitParams()).dbh == pytest.approx(0.08, abs=0.005)  # off by default
     with pytest.raises(FitError, match="below the minimum of 10.0 cm"):
         fit_stem(pts, FitParams(min_dbh=0.10))
+
+
+def test_sparse_trunk_is_not_rejected_for_gaps_in_thin_slices():
+    """About 8 surface points per 10 cm slice: 5 in every slice cannot be demanded of a sparse
+    stem (the fixed count rejected 3 of these 10 trunks as discontinuous)."""
+    discontinuous = 0
+    for seed in range(10):
+        pts = trunk(np.random.default_rng(seed), r=0.19, n=150, noise=0.004)
+        try:
+            fit_stem(pts, FitParams(min_surface_density=0))
+        except FitError as e:
+            discontinuous += "continuous" in str(e)
+    assert discontinuous == 0
+
+
+def test_sparse_stump_is_still_rejected():
+    with pytest.raises(FitError, match="not trunk-like.*continuous"):
+        fit_stem(trunk(np.random.default_rng(2), r=0.06, z_top=1.5, n=200), FitParams())

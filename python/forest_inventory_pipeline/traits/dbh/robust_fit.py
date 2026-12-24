@@ -694,6 +694,11 @@ def trunk_features(
     need = max(5, int(0.01 * len(surf_z)))
     edges = np.arange(1.0, zone_top + 1e-9, 0.1)
     counts = np.histogram(surf_z, bins=edges)[0] if len(edges) > 1 else np.array([len(surf_z)])
+    if counts.any():
+        # a sparse trunk (about 10 surface points per slice) cannot show 5 in every slice by
+        # chance; ask for 30 % of its typical slice instead, never under 3 (stumps and posts
+        # still fail: their slices above the top are empty, and the trunk must reach the top)
+        need = max(3, min(need, int(0.3 * np.median(counts[counts > 0]))))
     continuity = float(np.mean(counts >= need))
     if len(counts) and counts[-1] < need:  # the trunk must reach the top of the zone
         continuity = min(continuity, max(0.0, params.min_stem_continuity - 0.01))
