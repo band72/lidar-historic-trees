@@ -9,6 +9,8 @@ make check        # lint, the test suite under CI's settings, and the accuracy b
 
 `make check` runs what CI and the release build run; do it before tagging a release. When building the installer locally, pass `--clean` to PyInstaller (see [packaging/README.md](../packaging/README.md)). Its parts: `make lint` (ruff on this project's modules), `LOG_LEVEL=warn pytest -q tests` (fitting, intervals, readers, exports, plugins, real-data fixtures, end-to-end, web app), and `python scripts/evaluation/benchmark_synthetic.py` (accuracy against known truth; exits 1 on a regression).
 
+**Before releasing a segmentation or fitting change**, also compare a full real segment. The synthetic plots and small fixtures passed a change that lost 11 real trunks on one segment. Run `fip inventory segment.laz -o before -e csv` with the released version and `-o after` with the change, then `python scripts/evaluation/compare_inventories.py before/trees.csv after/trees.csv`. It lists the lost and gained trees and exits 1 when any were lost (`--max-lost N` allows some); look at both lists in the cloud. Use the same `OMP_NUM_THREADS` for both runs: the ground filter depends slightly on the thread count, which alone moved 0 to 3 borderline trees between runs of the same code on a 44 M-point segment.
+
 | Folder | Contents |
 |---|---|
 | `python/forest_inventory_pipeline/` | The package: `inventory.py` (pipeline stages), `traits/dbh/robust_fit.py` (stem fit and CI), `app/` (web app), `plugins/` (plugin API and built-ins), `fip.py` (CLI) |
@@ -29,5 +31,5 @@ The full list, with the reasoning behind each item, is in [TODO.md](../TODO.md).
 | :---: | :--- |
 | open | **Validate the DBH confidence interval on held-out field data.** `fip calibrate` already reports error and coverage by arc-coverage and DBH strata; checking it across scanners and species needs tape-measured reference trees |
 | done | Stem-fit robustness: vertical-continuity check when splitting stems, wider de-duplication of lower-bound fits, ground-offset auto-correction, PCA-weighted RANSAC seeds, distance-adaptive surface density |
-| done | Segmentation: cluster cores on the lower trunk, with the stem above following them; reading a LAS/LAZ file once when tiling |
+| done | Segmentation: optional cluster cores on the lower trunk (`lower_trunk_cores`, off by default); reading a LAS/LAZ file once when tiling |
 | done | Safety and interoperability: LAS/LAZ memory preflight, WGS84 GeoJSON, pinned Eigen checksum, Python 3.11 in CI, split application modules, airborne crown-fit hint |
