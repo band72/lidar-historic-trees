@@ -31,6 +31,7 @@ fit:
   rain_retry: false         # true: clusters the stem fit rejected get a second try without their limb points
   rain_cutoff_deg: 65       # ... limbs flatter than this (degrees above horizontal, 45-80) are removed
   pca_seed_filter: false    # bias the RANSAC seeds toward vertical, linear neighbourhoods
+  sparse_trunk_min_dbh: 0.30  # wide, hollow, unbroken trunks from this DBH (m) may be sparser than min_surface_density; 0 = off
   adaptive_surface_density: false  # scale min_surface_density with the local point spacing
   ovality_sd: 0.03          # assumed stem non-roundness; widens intervals of partly seen stems
 ```

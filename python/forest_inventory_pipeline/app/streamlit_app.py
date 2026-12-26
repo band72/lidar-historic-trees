@@ -890,6 +890,17 @@ def sidebar_fit(mode: str = "stem_inventory") -> FitParams | None:
             help="Lower it for sparse scans (UAV, distant TLS: about 150). Too low lets sparse "
             "scatter through as large 'trees'.",
         )
+        sparse_dbh = st.slider(
+            "Accept sparse trunks from this DBH (cm, 0 = off)",
+            0,
+            100,
+            step=5,
+            key="f_sparse",
+            disabled=not trunk_check,
+            help="A trunk at least this wide may have fewer points than the minimum above when "
+            "it is plainly a trunk: hollow, unbroken and seen over 45 % or more. It is always "
+            "marked as a warning. Thinner trunks cannot be judged this way.",
+        )
         min_dbh = st.number_input(
             f"Minimum DBH ({U.dl}, 0 = off)",
             0.0,
@@ -999,6 +1010,7 @@ def sidebar_fit(mode: str = "stem_inventory") -> FitParams | None:
         pole_action=st.session_state["f_pole"],
         short_action=st.session_state["f_short"],
         min_surface_density=float(density),
+        sparse_trunk_min_dbh=sparse_dbh / 100,
         min_dbh=float(min_dbh_m),
         max_band_half_width=max(max_hw, hw),
         max_relative_ci_width=relw / 100,

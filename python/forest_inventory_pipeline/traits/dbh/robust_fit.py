@@ -134,6 +134,9 @@ class FitParams:
     #: inlier_tolerance). Sparse scatter fitted with a big circle falls far below; depends on
     #: the scanner and distance: lower it for sparse data (e.g. 150 for UAV or distant TLS).
     min_surface_density: float = 600.0
+    #: a trunk with at least this DBH (m) may have fewer points than min_surface_density when it
+    #: is plainly a trunk (see ``is_clear_trunk``); it is then always a warning. 0 = off.
+    sparse_trunk_min_dbh: float = 0.30
     #: adapt the density threshold downward for sparse/distant clusters, with a 25% floor
     adaptive_surface_density: bool = False
     #: bias RANSAC seed sampling toward locally vertical, linear point neighborhoods
@@ -301,6 +304,10 @@ class FitParams:
         require(0.0 <= self.min_stem_continuity <= 1.0, "min_stem_continuity must be in [0, 1]")
         require(0.0 <= self.max_interior_fraction <= 1.0, "max_interior_fraction must be in [0, 1]")
         require(self.min_surface_density >= 0.0, "min_surface_density must be >= 0")
+        require(
+            0.0 <= self.sparse_trunk_min_dbh <= 3.0,
+            f"sparse_trunk_min_dbh must be in [0, 3] m, got {self.sparse_trunk_min_dbh}",
+        )
         require(isinstance(self.adaptive_surface_density, bool), "adaptive_surface_density must be boolean")
         require(
             0.0 <= self.min_trunk_inlier_ratio <= 1.0, "min_trunk_inlier_ratio must be in [0, 1]"
@@ -383,6 +390,8 @@ class StemFit:
     surface_density: float = float("nan")
     stem_continuity: float = float("nan")
     interior_fraction: float = float("nan")
+    #: kept by the sparse trunk rule (``FitParams.sparse_trunk_min_dbh``)
+    sparse: bool = False
     #: how the DBH was obtained: "breast-height band", "taller window (taper)" or
     #: "visible width (lower bound)" (too little of the stem seen to fix its curvature)
     dbh_method: str = "breast-height band"
@@ -734,6 +743,45 @@ def trunk_features(
     return dominance, continuity, interior
 
 
+#: in the message of a stem rejected by ``min_surface_density``
+TOO_SPARSE = "points per m^2 on the seen trunk surface"
+#: ``is_clear_trunk``: points per m^2 of seen surface that even a clear trunk must have
+SPARSE_MIN_DENSITY = 80.0
+#: ... points inside 60 % of the radius, and just outside the surface, per m^2 of the cross
+#: section, relative to the points on the surface
+SPARSE_MAX_INSIDE = 0.25
+SPARSE_MAX_OUTSIDE = 0.5
+
+
+def is_clear_trunk(
+    theta: np.ndarray, points: np.ndarray, coverage: float, density: float, params: FitParams
+) -> bool:
+    """
+    Whether a sparsely scanned object is plainly a trunk: wide, seen over ``one_sided_arc`` or
+    more, hollow, with little just outside its surface, and with at least 5 surface points in
+    ``min_stem_continuity`` of the 10 cm slices between 1 and 2.5 m.
+
+    ``min_surface_density`` guards against scattered leaves fitted with a big circle. Those fill
+    the inside and the surroundings, which a trunk does not. On a thin trunk the scan noise
+    fills the inside as well, so this cannot be judged (hence ``sparse_trunk_min_dbh``).
+    """
+    r = float(theta[4])
+    if not params.sparse_trunk_min_dbh or 2.0 * r < params.sparse_trunk_min_dbh:
+        return False
+    if coverage < params.one_sided_arc or density < SPARSE_MIN_DENSITY:
+        return False
+    e = residuals(theta, points, params.breast_height)
+    z, tol = points[:, 2], params.inlier_tolerance
+    band, on = np.abs(z - params.breast_height) <= params.band_half_width, np.abs(e) < tol
+    surface = np.sum(band & on) / (4.0 * r * tol)  # all per area of the cross section / pi
+    inside = np.sum(band & (e < -0.4 * r)) / (0.6 * r) ** 2
+    outside = np.sum(band & (e > 0.03) & (e < 0.07)) / ((r + 0.07) ** 2 - (r + 0.03) ** 2)
+    if inside > SPARSE_MAX_INSIDE * surface or outside > SPARSE_MAX_OUTSIDE * surface:
+        return False
+    slices = np.histogram(z[on], bins=np.linspace(1.0, 2.5, 16))[0]
+    return bool(np.mean(slices >= 5) >= params.min_stem_continuity)
+
+
 def band_points(points: np.ndarray, params: FitParams) -> np.ndarray:
     z = points[:, 2]
     mask = np.abs(z - params.breast_height) <= params.band_half_width
@@ -1059,11 +1107,16 @@ def _fit_window(
             local_density = 1.0 / float(np.median(spacing)) ** 2
             density_threshold = max(0.25 * density_threshold, min(density_threshold, local_density))
     undetermined = ""
+    sparse = False
     if params.reject_non_stems:
         problems = []
         if surface_density < density_threshold:
+            sparse = not full_height and is_clear_trunk(
+                theta, points, coverage, surface_density, params
+            )
+        if surface_density < density_threshold and not sparse:
             problems.append(
-                f"only {surface_density:.0f} points per m^2 on the seen trunk surface "
+                f"only {surface_density:.0f} {TOO_SPARSE} "
                 f"(need {density_threshold:g}; sparse scatter?)"
             )
         if inlier_ratio < params.min_trunk_inlier_ratio:
@@ -1136,6 +1189,11 @@ def _fit_window(
         se = float(np.hypot(np.std(samples, ddof=1), sys_sd))
 
     warnings = []
+    if sparse:
+        warnings.append(
+            f"sparse scan: only {surface_density:.0f} points per m^2 on the trunk "
+            f"({density_threshold:g} expected); kept because it is wide, hollow and unbroken"
+        )
     if params.detect_root_flare:
         flared, upper_dbh = check_root_flare(points, params, rng)
         if flared and upper_dbh is not None:
@@ -1182,7 +1240,14 @@ def _fit_window(
         surface_density=surface_density,
         stem_continuity=continuity,
         interior_fraction=interior,
+        sparse=sparse,
     )
+
+
+def refit_params(first: StemFit, params: FitParams) -> FitParams:
+    """Settings to fit a stem again at another height: the sparse trunk rule stays out of it
+    unless the first fit needed it, so that a failing refit still leaves the first fit."""
+    return params if first.sparse else replace(params, sparse_trunk_min_dbh=0.0)
 
 
 def fit_stem(
@@ -1191,8 +1256,18 @@ def fit_stem(
     seed_offset: int = 0,
     center_hint: tuple[float, float] | None = None,
 ) -> StemFit:
-    """Fit one stem (see :func:`_fit_stem`) and apply ``params.dbh_offset``."""
-    sf = _fit_stem(points, params, seed_offset, center_hint)
+    """
+    Fit one stem (see :func:`_fit_stem`) and apply ``params.dbh_offset``.
+
+    ``params.sparse_trunk_min_dbh`` is a last resort: only a stem that every other way of
+    measuring rejects for its few points is tried with it, so it changes no other fit.
+    """
+    try:
+        sf = _fit_stem(points, replace(params, sparse_trunk_min_dbh=0.0), seed_offset, center_hint)
+    except FitError as exc:
+        if not params.sparse_trunk_min_dbh or TOO_SPARSE not in str(exc):
+            raise
+        sf = _fit_stem(points, params, seed_offset, center_hint)
     off = params.dbh_offset
     if off:
         sf.dbh += off

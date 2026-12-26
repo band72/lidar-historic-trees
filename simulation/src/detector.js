@@ -13,7 +13,7 @@ const DEFAULTS = {
     model_sd: 0.005, dbh_offset: 0, n_sectors: 12, min_arc_coverage: 0.6, ovality_sd: 0.03, complete_partial_stems: false,
     max_band_half_width: 0.75, full_height_taper: false, rain_retry: false, rain_cutoff_deg: 65, reject_non_stems: true, min_stem_dominance: 0.5,
     min_stem_continuity: 0.8, max_interior_fraction: 0.2, stem_check_top: 2.5, crown_slice_dominance: 0.35,
-    min_top_above_breast_height: 1.0, min_dbh: 0, min_surface_density: 600, adaptive_surface_density: false,
+    min_top_above_breast_height: 1.0, min_dbh: 0, min_surface_density: 600, sparse_trunk_min_dbh: 0.3, adaptive_surface_density: false,
     min_trunk_inlier_ratio: 0.2, min_fit_arc_coverage: 0.25, one_sided_arc: 0.45, min_one_sided_inlier_ratio: 0.35,
     reject_roof_posts: true, ground_check_tolerance: 0.5, correct_ground_offset: false, trunk_ground_ring: true, reject_posts: true, post_max_dbh: 0.2, reject_walls: true, detect_root_flare: true, pole_action: "flag", pole_min_top: 4.0,
     short_action: "flag", short_max_top: 3.6, short_min_dbh: 0.3, flag_max_crown_share: 0.2, roof_layer_fraction: 0.2,
@@ -674,6 +674,25 @@ function visibleWidthFit(strip, t, f, why, info) {
     warnings: [`diameter not determinable (${why}): DBH ${(width * 100).toFixed(1)} cm is the visible stem width, a lower bound; the true DBH lies between about ${Math.round(lo * 100)} and ${Math.round(hi * 100)} cm`] };
 }
 
+// a sparsely scanned object that is plainly a trunk (is_clear_trunk in robust_fit.py)
+function clearTrunk(t, P, cov, density, f) {
+  const r = t[4], tol = f.inlier_tolerance;
+  if (!f.sparse_trunk_min_dbh || 2 * r < f.sparse_trunk_min_dbh || cov < f.one_sided_arc || density < 80) return false;
+  const e = residuals(t, P, f.breast_height), slices = new Array(15).fill(0);
+  let on = 0, inside = 0, outside = 0;
+  for (let i = 0; i < e.length; i++) {
+    const z = P[3 * i + 2], surface = Math.abs(e[i]) < tol;
+    if (surface && z >= 1 && z <= 2.5) slices[Math.min(14, Math.floor((z - 1) * 10 + 1e-9))]++;
+    if (Math.abs(z - f.breast_height) > f.band_half_width) continue;
+    if (surface) on++;
+    if (e[i] < -0.4 * r) inside++;
+    if (e[i] > 0.03 && e[i] < 0.07) outside++;
+  }
+  const surface = on / (4 * r * tol);
+  if (inside / (0.6 * r) ** 2 > 0.25 * surface || outside / ((r + 0.07) ** 2 - (r + 0.03) ** 2) > 0.5 * surface) return false;
+  return slices.filter((c) => c >= 5).length / 15 >= f.min_stem_continuity;
+}
+
 function fitWindow(P, f, seed, taper = false, full = false) {
   const zr = f.breast_height, band = full ? P : bandOf(P, f), nb = band.length / 3;
   if (nb < f.min_band_points) throw new FitError(`only ${nb} points in the ${full ? "segmented stem-height slice" : `breast-height band [${(zr - f.band_half_width).toFixed(2)}, ${(zr + f.band_half_width).toFixed(2)}] m`} (need ${f.min_band_points})`);
@@ -710,9 +729,11 @@ function fitWindow(P, f, seed, taper = false, full = false) {
     if (sp.length) need = Math.max(0.25 * need, Math.min(need, 1 / median(sp) ** 2));
   }
   const info = { theta: t, nBand: nb, inlierRatio: ratio, rmse: ni ? Math.sqrt(ss / ni) : NaN, coverage: cov, gap, tilt, converged: conv, density, hw: f.band_half_width, ...tf };
+  let sparse = false;
   if (f.reject_non_stems) {
     const pr = [];
-    if (density < need) pr.push(`only ${Math.round(density)} points per m^2 on the seen trunk surface (need ${Math.round(need)}; sparse scatter?)`);
+    if (density < need) sparse = !full && clearTrunk(t, P, cov, density, f);
+    if (density < need && !sparse) pr.push(`only ${Math.round(density)} points per m^2 on the seen trunk surface (need ${Math.round(need)}; sparse scatter?)`);
     if (ratio < f.min_trunk_inlier_ratio) pr.push(`only ${pct(ratio)} of breast-height points on the fitted surface`);
     if (cov < f.one_sided_arc && ratio < f.min_one_sided_inlier_ratio) pr.push(`seen from one side (${pct(cov)}) with only ${pct(ratio)} of breast-height points on the circle (foliage, a structure or several stems?)`);
     if (pr.length) throw new FitError("not trunk-like: " + pr.join("; "));
@@ -737,12 +758,13 @@ function fitWindow(P, f, seed, taper = false, full = false) {
   let vr = 0; for (const v of S.values()) { let d = 0; for (let a = 0; a < p; a++) d += row[a] * v[a]; vr += d * d; }
   vr *= G / (G - 1) * ((nb - 1) / Math.max(nb - p, 1));
   const half = Math.hypot(tQuantile(q, G - 1) * 2 * Math.sqrt(vr), zq * sys), warnings = [];
+  if (sparse) warnings.push(`sparse scan: only ${Math.round(density)} points per m^2 on the trunk (${Math.round(need)} expected); kept because it is wide, hollow and unbroken`);
   if (f.detect_root_flare) { const u = rootFlare(P, f, rnd); if (u) warnings.push(`root flare suspected: lower stem is wider than upper stem (${(u * 100).toFixed(1)} cm at 1.8 m)`); }
   if (cov < f.min_arc_coverage) warnings.push(`low arc coverage (${pct(cov)}): stem seen from one side; DBH assumes a round stem, interval widened by +/-${(zq * view * 100).toFixed(1)} cm`);
   if (2 * half / dbh > f.max_relative_ci_width) warnings.push(`wide CI (${pct(2 * half / dbh)} of DBH)`);
   if (ratio < f.min_inlier_ratio) warnings.push(`low inlier ratio (${pct(ratio)}): clutter or branches in ${full ? "segmented height slice" : "band"}`);
   if (!conv) warnings.push("refinement hit the iteration limit");
-  return { ...info, x: t[0], y: t[1], a: t[2], b: t[3], radius: r, dbh, lo: Math.max(dbh - half, 0), hi: dbh + half, method: "breast-height band", warnings, notes: [] };
+  return { ...info, sparse, x: t[0], y: t[1], a: t[2], b: t[3], radius: r, dbh, lo: Math.max(dbh - half, 0), hi: dbh + half, method: "breast-height band", warnings, notes: [] };
 }
 function fitStemRaw(P, f, seed) {
   if (f.full_height_taper) {
@@ -767,7 +789,10 @@ function fitStemRaw(P, f, seed) {
   return base;
 }
 function fitStem(P, f, seed) {
-  const s = fitStemRaw(P, f, seed), o = f.dbh_offset;
+  let s; // the sparse trunk rule is a last resort, so it changes no other fit
+  try { s = fitStemRaw(P, { ...f, sparse_trunk_min_dbh: 0 }, seed); }
+  catch (x) { if (!(x instanceof FitError) || !f.sparse_trunk_min_dbh || !x.message.includes("points per m^2 on the seen")) throw x; s = fitStemRaw(P, f, seed); }
+  const o = f.dbh_offset;
   if (o) { s.dbh += o; s.lo = Math.max(s.lo + o, 0); s.hi += o; s.radius = s.dbh / 2; s.notes.push(`DBH corrected by ${(o * 100).toFixed(1)} cm`); }
   return s;
 }
@@ -893,7 +918,8 @@ class Detector {
     let trees = seg.trees, parent = new Map();
     if (f.split_stems) ({ trees, parent } = splitMultiStem(trees, f));
     let recs = [];
-    const tryFit = (q, id) => { try { return [fitStem(q, f, id), ""]; } catch (e) { if (!(e instanceof FitError)) throw e; return [null, e.message]; } };
+    const tryFit = (q, id, p = f) => { try { return [fitStem(q, p, id), ""]; } catch (e) { if (!(e instanceof FitError)) throw e; return [null, e.message]; } };
+    const refit = (q, id, s) => tryFit(q, id, s.sparse ? f : { ...f, sparse_trunk_min_dbh: 0 }); // refit_params in robust_fit.py
     for (let [id, pts] of [...trees].sort((a, b) => a[0] - b[0])) {
       let [s, reason] = tryFit(pts, id), lift = 0;
       const first = s && [s.x, s.y, s.radius]; // overhead checks use the first fit, as in Python
@@ -901,7 +927,7 @@ class Detector {
         const o = gr.m.idw(s.x, s.y) - ringGround(gr.m, s.x, s.y, s.radius);
         if (Math.abs(o) > 0.005 && Math.abs(o) <= 0.5) {
           const q = pts.slice(); for (let i = 2; i < q.length; i += 3) q[i] += o;
-          const [c] = tryFit(q, id);
+          const [c] = refit(q, id, s);
           if (c) { s = c; pts = q; lift = o; }
         }
       }
@@ -930,7 +956,7 @@ class Detector {
           let c = null;
           if (f.correct_ground_offset) { // fit again with heights above the plane through the ground within 3 m
             const q = pts.slice(); for (let i = 2; i < q.length; i += 3) q[i] += o;
-            [c] = tryFit(q, id);
+            [c] = refit(q, id, s);
           }
           if (c) { s = c; gz -= o; x = s.x; y = s.y; s.notes.push(`ground corrected by ${(-o).toFixed(2)} m to local 3 m plane`); }
           else s.warnings.push(`ground under this stem is ${Math.abs(o).toFixed(1)} m ${o < 0 ? "below" : "above"} the ground around it`);

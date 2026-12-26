@@ -64,7 +64,7 @@ from .records import (
     STATUS_WARNING,
     TreeRecord,
 )
-from .traits.dbh.robust_fit import FitParams, band_points, fit_stem
+from .traits.dbh.robust_fit import FitParams, band_points, fit_stem, refit_params
 from .units import METRES_PER_UNIT as METRES_PER_UNIT_
 from .utils import logger
 
@@ -968,7 +968,7 @@ def fit_trees(
             shifted = pts.copy()
             shifted[:, 2] += lift
             try:
-                sf = fit_stem(shifted, fit, seed_offset=tid, center_hint=hint)
+                sf = fit_stem(shifted, refit_params(sf, fit), seed_offset=tid, center_hint=hint)
             except FitError as exc:
                 logger.debug(f"tree {tid}: kept the fit above the unlevelled ground: {exc}")
                 lift = 0.0
@@ -1103,8 +1103,8 @@ def fit_trees(
                     shifted[:, 2] += off  # shift from biased gz to local 3 m L1 plane (gz - off)
                     try:
                         sf_corr = fit_stem(
-                            shifted if trunk is None else shifted[trunk], fit, seed_offset=tid,
-                            center_hint=hint_for.get(tid),
+                            shifted if trunk is None else shifted[trunk], refit_params(sf, fit),
+                            seed_offset=tid, center_hint=hint_for.get(tid),
                         )
                         if trunk is not None:
                             rain.require_clear_view(sf_corr, fit)
