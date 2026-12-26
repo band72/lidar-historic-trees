@@ -72,6 +72,8 @@ fit:
   complete_partial_stems: false  # true: widen the window for stems seen from one side (see README)
   max_band_half_width: 0.75      # tallest window when completing partly seen stems (m, +/- breast height)
   full_height_taper: false       # experimental: fit all points in the segmented stem-height slice
+  rain_retry: false              # true: clusters rejected by the stem fit get a second try without their limb points
+  rain_cutoff_deg: 65.0          # ... limbs flatter than this (degrees above horizontal, 45-80) are removed
   ovality_sd: 0.03        # assumed 1-sd non-roundness (long-short)/(long+short); widens the CI of partly seen stems
   max_relative_ci_width: 0.25
   min_inlier_ratio: 0.3

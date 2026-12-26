@@ -49,6 +49,8 @@ PROFILE_WIDGETS: dict[str, tuple[str, str, Callable]] = {
     "f_short": ("fit", "short_action", str),
     "f_density": ("fit", "min_surface_density", lambda v: int(round(v))),
     "f_complete": ("fit", "complete_partial_stems", bool),
+    "f_rain": ("fit", "rain_retry", bool),
+    "f_rain_cut": ("fit", "rain_cutoff_deg", lambda v: int(round(v))),
     "f_split": ("fit", "split_stems", bool),
     "f_gap": ("fit", "stem_gap", lambda v: int(round(v * 100))),
 }
@@ -63,6 +65,8 @@ SETTING_LABELS = {
     "max_radius": "max DBH / 2 (m)", "max_tilt_deg": "max tilt (°)", "ovality_sd": "non-roundness",
     "reject_non_stems": "trunk check", "reject_roof_posts": "roof check",
     "min_surface_density": "points per m² of trunk", "complete_partial_stems": "complete partly seen stems",
+    "rain_retry": "retry rejected clusters without their limbs",
+    "rain_cutoff_deg": "limb cutoff angle (°)",
     "full_height_taper": "fit a tapered stem across the full height slice",
     "split_stems": "split merged stems", "stem_gap": "stem gap (m)", "min_dbh": "minimum DBH (m)",
     "min_top_above_breast_height": "must reach above breast height (m)",
@@ -91,7 +95,7 @@ WIDGET_RANGES = {
     "f_tol": (0.2, 10.0), "f_kernel": (0.5, 20.0), "f_rmax": (20, 400), "f_tilt": (5.0, 59.0),
     "f_iters": (100, 20000), "f_cov": (0.0, 1.0), "f_ovality": (0.0, 15.0), "f_relw": (1, 100),
     "f_inl": (0.0, 1.0), "f_minh": (0.0, 5.0), "f_dom": (0.0, 1.0), "f_continuity": (0, 100),
-    "f_interior": (0.0, 1.0), "f_checktop": (1.5, 6.0), "f_density": (0, 2000), "f_gap": (2, 100),
+    "f_rain_cut": (45, 80), "f_interior": (0.0, 1.0), "f_checktop": (1.5, 6.0), "f_density": (0, 2000), "f_gap": (2, 100),
 }
 #: the sidebar's units for the few widgets that do not show metres
 WIDGET_UNIT_NOTE = {"f_tol": "cm", "f_kernel": "cm", "f_rmax": "DBH cm", "f_ovality": "%", "f_gap": "cm"}

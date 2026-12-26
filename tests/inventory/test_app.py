@@ -38,6 +38,30 @@ def test_demo_run_and_live_slider(app):
     assert len(app.tabs) == 6  # Map, Tree detail, Table & export, Calibration, Settings, Log
 
 
+def test_limb_removal_toggle_and_slider(app):
+    def cutoff():
+        return next(s for s in app.sidebar.slider if s.label.startswith("Limb cutoff angle"))
+
+    def lean_warning():
+        return any("leaning trunks" in w.value for w in app.sidebar.warning)
+
+    toggle = next(t for t in app.sidebar.toggle if t.label == "Retry rejected clusters without their limbs")
+    assert toggle.value is False and cutoff().disabled
+    assert (cutoff().min, cutoff().max, cutoff().value) == (45, 80, 65)
+    toggle.set_value(True).run()
+    assert not cutoff().disabled and not lean_warning()
+    cutoff().set_value(75).run()
+    assert not app.exception and lean_warning() and cutoff().value == 75
+
+
+def test_limb_removal_settings_come_from_a_profile():
+    from forest_inventory_pipeline.app import profile_panel as pp
+
+    assert pp.PROFILE_WIDGETS["f_rain"][:2] == ("fit", "rain_retry")
+    assert pp.PROFILE_WIDGETS["f_rain_cut"][:2] == ("fit", "rain_cutoff_deg")
+    assert pp.WIDGET_RANGES["f_rain_cut"] == (45, 80)
+
+
 def test_prompt_before_first_run(app):
     assert any("Run tree extraction" in i.value for i in app.info)
 

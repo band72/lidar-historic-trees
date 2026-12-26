@@ -59,3 +59,8 @@
 - [x] **Reject posts and walls, take breast height from the ground ring (`structures.py`, `inventory.py`)**: Six simulated scans with 360 trees: false trunks 51 to 2, no trees lost.
 - [x] **Settings profiles from the simulation**: Export in `simulation/index.html`, import in the web app or use with `--profile FILE`.
 - [ ] **Lamp posts inside a crown**: A post with leaves on six or more of eight sides is kept, because small trees with a high crown look the same (6 of 25 were lost without this rule).
+
+## Limb Removal (2026-12-26)
+- [x] **Second try for rejected clusters without their limb points (`rain.py`)**: Off by default (`fit.rain_retry`, `fit.rain_cutoff_deg`). On the backpack map it recovered 2 plausible trees and changed no tree that already fitted.
+- [ ] **Exclude low crowns, so that only trunks remain**: The rain filter starts after the canopy above the height slice (4 m) is gone, but branches and leaves of low crowns inside the 1-4 m slice are still in the cluster, and the filter only sees clusters the stem fit rejected. The goal is to exclude every feature that is not a trunk. The limit is the data collected: where a crown hides the trunk from the scanner there are no trunk points to recover, so measure first how many rejected clusters hold enough trunk points at breast height.
+- [ ] **Check the filter on another scan**: The rule that at least 45 % of the circumference must be visible was chosen after seeing the backpack map's results.

@@ -28,6 +28,8 @@ fit:
   min_arc_coverage: 0.6     # stems scanned from fewer sides than this are flagged
   complete_partial_stems: false  # true: measure flagged stems over a taller window to see more of the circle
   full_height_taper: false  # experimental: fit all points in the segmented stem-height slice
+  rain_retry: false         # true: clusters the stem fit rejected get a second try without their limb points
+  rain_cutoff_deg: 65       # ... limbs flatter than this (degrees above horizontal, 45-80) are removed
   pca_seed_filter: false    # bias the RANSAC seeds toward vertical, linear neighbourhoods
   adaptive_surface_density: false  # scale min_surface_density with the local point spacing
   ovality_sd: 0.03          # assumed stem non-roundness; widens intervals of partly seen stems

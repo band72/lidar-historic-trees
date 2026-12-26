@@ -33,6 +33,18 @@
 
 On synthetic plots with known truth (5 plots × 30 trees): all 150 trees found, no false detections, DBH RMSE about 0.25 cm, and the 95 % interval contained the true DBH for every tree. **Real scans have larger errors, so calibrate before relying on the intervals.**
 
+## Limb removal for rejected clusters
+
+Limbs can hide a trunk from the stem fit. With `fit.rain_retry: true` (off by default; app: *Limb removal (rain)*), a cluster the stem fit rejected gets a second try without its limb points. **Trees that fit anyway are never filtered, so their DBH does not change.**
+
+The program simulates rain: a drop on each point runs downhill from point to point. On a trunk it runs almost straight down to the base; on a limb it runs sideways, or drips off. Only points whose drop reaches the base along a path steeper than `fit.rain_cutoff_deg` (default 65° above horizontal, 45-80) are kept. Drops cross scan gaps of up to 50 cm.
+
+- **Cutoff angle.** Higher removes steeper limbs, but above 90° minus `max_tilt_deg` (67.5° by default) it also starts to remove leaning trunks that are otherwise allowed. The app and the log warn about this.
+- **Checks.** The remaining points go through the same fit and the same trunk, roof, post and wall checks. At least 45 % of the circumference must be visible (`one_sided_arc`).
+- **Result.** A recovered tree is always a `warning`, has `rain_filtered` = `yes`, and keeps the original rejection reason in its message. Look at each one before counting it.
+
+**Expect few.** On the scans tested, most rejected clusters are not trees, and the filter recovered only a handful out of hundreds. Clusters with too few points at breast height get no second try, because removing points cannot help them.
+
 ## Tested on real data
 
 The pipeline has been run on a real 11-minute drive at a rural site in north Florida (vehicle-mounted Ouster 64-beam lidar, standalone GNSS), stitched in six segments and merged into one map of **260 trees**. No field DBH exists yet, so these are plausibility checks, not accuracy figures. Image review of the results is what shaped the trunk check, the roof check, the lower-bound DBH for narrow strips, and the merging of segments.

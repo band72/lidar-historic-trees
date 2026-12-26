@@ -96,6 +96,7 @@ These sliders update every result instantly.
 | Fitting details | | Inlier tolerance, robust kernel scale, max DBH, max stem tilt, RANSAC iterations, bootstrap resamples |
 | Quality flags | | Thresholds that turn a tree's status into *warning* (arc coverage default 60 %), and the assumed *stem non-roundness* that widens the interval of partly seen stems |
 | Partly seen stems | off | *Complete partly seen stems*: measure flagged stems over a taller window so other heights complete the circle |
+| Limb removal (rain) | off, 65° | *Retry rejected clusters without their limbs*: a second try for clusters the fit rejected. *Limb cutoff angle*: flatter limbs are removed; a warning appears when the angle would also remove leaning trunks ([details](how-it-works.md#limb-removal-for-rejected-clusters)) |
 | Merged trees | on, 15 cm | Splits clusters that contain several stems, which recovers trees the segmentation merged |
 
 ## The main area

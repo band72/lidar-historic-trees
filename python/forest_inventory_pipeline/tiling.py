@@ -607,6 +607,16 @@ def assemble(results, margin: float = EDGE_MARGIN):
             r.extra["tile_tree_id"] = int(r.tree_id)
             support = r.n_band_points * r.inlier_ratio if r.fitted else 0.0
             cands.append((not t.owns(r.x, r.y), not r.fitted, -support, len(cands), r))
+    # a tree recovered by limb removal gives way to one that another tile fitted normally
+    normal = [r for *_, r in cands if r.fitted and not inv.is_recovered(r)]
+    cands = [
+        c for c in cands
+        if not inv.is_recovered(c[-1]) or not any(
+            k.extra["tile"] != c[-1].extra["tile"]
+            and math.hypot(k.x - c[-1].x, k.y - c[-1].y) < max(margin, (k.dbh + c[-1].dbh) / 2)
+            for k in normal
+        )
+    ]
     cands.sort(key=lambda c: c[:4])
     kept = []
     for *_, r in cands:

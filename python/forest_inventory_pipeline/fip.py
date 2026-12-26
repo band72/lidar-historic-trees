@@ -484,7 +484,7 @@ def inventory(
             fit_cfg["dbh_offset"] = dbh_offset_cm / 100.0
         fp = FitParams(**fit_cfg)
         inv.log_run_settings(gp, sp, fp)
-        for issue in inv.check_band_inside_slice(fp, sp):
+        for issue in inv.check_fit_settings(fp, sp):
             logger.warning(issue)
 
         if tile is not None:

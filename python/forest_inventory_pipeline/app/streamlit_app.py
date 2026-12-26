@@ -932,6 +932,25 @@ def sidebar_fit(mode: str = "stem_inventory") -> FitParams | None:
         )
         if U.feet:
             max_hw = float(to_metres(max_hw, U.unit))
+    with s.expander("Limb removal (rain)"):
+        rain_retry = st.toggle(
+            "Retry rejected clusters without their limbs",
+            key="f_rain",
+            help="Simulated rain finds the points from which a drop runs steeply down to the "
+            "base: the trunk. Clusters that were rejected are measured again from those points "
+            "only. Trees that already fit do not change. Recovered trees are always warnings, "
+            "with the original reason in the message: check each one.",
+        )
+        rain_cut = st.slider(
+            "Limb cutoff angle (degrees above horizontal)",
+            45,
+            80,
+            step=1,
+            key="f_rain_cut",
+            disabled=not rain_retry,
+            help="Limbs flatter than this are removed. Higher removes steeper limbs, but also "
+            "starts to remove leaning trunks.",
+        )
     with s.expander("Merged trees"):
         split = st.toggle(
             "Split clusters with several stems",
@@ -964,6 +983,8 @@ def sidebar_fit(mode: str = "stem_inventory") -> FitParams | None:
         min_arc_coverage=cov,
         ovality_sd=ovality / 100,
         complete_partial_stems=complete,
+        rain_retry=rain_retry,
+        rain_cutoff_deg=float(rain_cut),
         reject_non_stems=trunk_check,
         reject_roof_posts=roof,
         reject_posts=posts,
@@ -1700,7 +1721,7 @@ def main():
 
     if fp is not None:
         fit_seg = inv.SegmentParams() if mode == "airborne_screen" else sp
-        for issue in inv.check_band_inside_slice(fp, fit_seg):
+        for issue in inv.check_fit_settings(fp, fit_seg):
             st.sidebar.warning(issue)
     drive_panel(
         U,
@@ -2098,7 +2119,7 @@ def main():
             "message",
         ]
         cols += [c for c in df.columns if c.startswith("basal_area")] + [
-            c for c in ("true_dbh_d", "covered") if c in df
+            c for c in ("rain_filtered", "true_dbh_d", "covered") if c in df
         ]
         st.dataframe(
             shown[cols],
