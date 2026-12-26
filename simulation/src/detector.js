@@ -10,7 +10,7 @@ const DEFAULTS = {
   fit: {
     breast_height: 1.3, band_half_width: 0.25, min_band_points: 30, ransac_iterations: 2000, inlier_tolerance: 0.02,
     min_radius: 0.025, max_radius: 0.75, max_tilt_deg: 22.5, lsq_iterations: 50, kernel_scale: 0.03, confidence: 0.95,
-    model_sd: 0.005, dbh_offset: 0, n_sectors: 12, min_arc_coverage: 0.6, ovality_sd: 0.03, complete_partial_stems: false,
+    model_sd: 0.005, dbh_offset: 0, n_sectors: 12, min_arc_coverage: 0.4, ovality_sd: 0.03, complete_partial_stems: false,
     max_band_half_width: 0.75, full_height_taper: false, rain_retry: false, rain_cutoff_deg: 65, reject_non_stems: true, min_stem_dominance: 0.5,
     min_stem_continuity: 0.8, max_interior_fraction: 0.2, stem_check_top: 2.5, crown_slice_dominance: 0.35,
     min_top_above_breast_height: 1.0, min_dbh: 0, min_surface_density: 600, sparse_trunk_min_dbh: 0.3, adaptive_surface_density: false,
@@ -774,7 +774,7 @@ function fitStemRaw(P, f, seed) {
   if (!f.complete_partial_stems) return fitWindow(P, f, seed);
   let base = null, err = null, best = null;
   try { base = fitWindow(P, f, seed); } catch (x) { if (!(x instanceof FitError)) throw x; err = x; }
-  if (base && base.coverage >= f.min_arc_coverage) return base;
+  if (base && base.coverage >= Math.max(f.min_arc_coverage, 0.6)) return base;
   const top = Math.min(f.max_band_half_width, f.breast_height - 0.2), n0 = bandOf(P, f).length;
   for (let hw = +(f.band_half_width + 0.1).toFixed(3); hw <= top + 1e-9; hw = +(hw + 0.1).toFixed(3)) {
     if (bandOf(P, f, hw).length <= 1.1 * n0) continue;

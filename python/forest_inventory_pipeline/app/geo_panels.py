@@ -64,15 +64,27 @@ def plot_satellite(rows: list[dict], satellite: bool, units: DisplayUnits):
         sub = d[cat == key]
         if sub.empty:
             continue
+        size = np.clip(np.nan_to_num(sub.dbh * 40, nan=10), 9, 30) / 2  # half: they overlapped
+        if style.get("rim"):  # map markers have no outline: a larger circle beneath makes one
+            fig.add_trace(
+                go.Scattermap(
+                    lat=sub.lat.astype(float),
+                    lon=sub.lon.astype(float),
+                    mode="markers",
+                    legendgroup=key,
+                    showlegend=False,
+                    hoverinfo="skip",
+                    marker=dict(size=size + 2, color=style["rim"]),
+                )
+            )
         fig.add_trace(
             go.Scattermap(
                 lat=sub.lat.astype(float),
                 lon=sub.lon.astype(float),
                 mode="markers",
                 name=style["label"],
-                marker=dict(
-                    size=np.clip(np.nan_to_num(sub.dbh * 40, nan=10), 9, 30), color=style["color"]
-                ),
+                legendgroup=key,
+                marker=dict(size=size, color=style["color"]),
                 text=[
                     f"<b>Tree {r.tree_id}</b> · {style['label']}<br>"
                     + (f"DBH {units.D(r.dbh):.1f} {units.dl}<br>" if np.isfinite(r.dbh) else "")

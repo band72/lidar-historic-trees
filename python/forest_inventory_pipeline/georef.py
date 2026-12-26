@@ -30,6 +30,7 @@ from typing import Sequence
 import numpy as np
 
 from .errors import InputDataError
+from .records import STATUS_CANOPY, STATUSES_WITHOUT_DBH
 from .utils import logger
 
 # WGS84
@@ -482,8 +483,8 @@ FIELD_COLUMNS = [
 
 
 def _is_tree(row: dict) -> bool:
-    """A tree for the field files: measured, or kept by a reviewer (position only)."""
-    if row.get("status") == "added":
+    """A tree for the field files: measured, or a position without a DBH."""
+    if row.get("status") in STATUSES_WITHOUT_DBH:
         return True
     return row.get("status", "ok") in ("ok", "warning") and row.get("dbh", "") not in ("", "nan")
 
@@ -565,6 +566,9 @@ def write_outputs(
             if r.get("status") == "added":
                 name = f"T{r['tree_id']} added"
                 desc = f"kept as a tree by a reviewer, DBH not measured; {pos}"
+            elif r.get("status") == STATUS_CANOPY:
+                name = f"T{r['tree_id']} canopy"
+                desc = f"crown seen but no trunk measured, low probability, no DBH; {pos}"
             elif isinstance(dbh, float):
                 name = f"T{r['tree_id']} {'>=' if lower else ''}{dbh:.0f}cm"
                 desc = (
@@ -586,12 +590,13 @@ def write_outputs(
     with atomic_write(p, "w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
         w.writerow(FIELD_COLUMNS)
+        no_dbh = {"added": "added by reviewer", STATUS_CANOPY: "canopy only"}
         for r in trees:
             dbh = num(r.get("dbh_cm"))
             w.writerow([
                 r["tree_id"], r["lat"], r["lon"], r.get("position_sd_m", ""),
                 f"{dbh:.1f}" if isinstance(dbh, float) else "",
-                r.get("dbh_method", "") or ("" if r.get("status") != "added" else "added by reviewer"),
+                r.get("dbh_method", "") or no_dbh.get(r.get("status"), ""),
                 r.get("status", ""), "", "", "", "",
             ])
     written.append(p)

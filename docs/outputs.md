@@ -9,7 +9,7 @@ Lengths are in the output unit named in the `length_unit` column: metres by defa
 | Column | Meaning |
 |---|---|
 | `tree_id` | Tree number |
-| `status` | `ok`, `warning` (measured, but check `message`), `failed` (not measurable; see `message`), `excluded` (removed by a reviewer) or `added` (rejected by the checks but kept as a tree by a reviewer: a position without a DBH) |
+| `status` | `ok`, `warning` (measured, but check `message`), `failed` (not measurable; see `message`), `excluded` (removed by a reviewer) or `added` (rejected by the checks but kept as a tree by a reviewer: a position without a DBH) or `canopy` (no trunk measured, but it rises into a tree crown: a low-probability position without a DBH) |
 | `length_unit` | `m`, `ft` or `us_ft`: the unit of every length column below |
 | `x`, `y` | Stem centre at breast height, in the input coordinate system |
 | `ground_z` | Terrain elevation under the stem |
@@ -59,6 +59,7 @@ Layers:
 | `FIP_LABEL` | Text such as `T12 34.2cm [33.1-35.3]` |
 | `FIP_AXIS` | Line from the ground to breast height (elevation mode only) |
 | `FIP_ADDED` | A cross at each position a reviewer added with *This is a tree* (no DBH) |
+| `FIP_CANOPY` | A grey cross at each `canopy` tree (no DBH) |
 
 Each DBH circle also carries extended data (XDATA, application id `FIP`): the tree id, DBH, CI, status and units. In feet the drawing's units are set to feet (or US survey feet for `us_ft`), and labels show inches. Other options: `include_ci`, `include_labels`, `include_axis`, `text_height`, `units`.
 

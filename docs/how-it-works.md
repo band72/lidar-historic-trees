@@ -31,9 +31,18 @@ New here? See the same steps [in sketches](finding-the-trunk.md) first.
    The crown base is the first 10 cm slice above breast height + 0.3 m where less than 35 % of the points are on the trunk (`crown_slice_dominance`). A lidar on a vehicle or backpack sees the underside of a low crown as a dense layer, which would otherwise count against the trunk of a tree whose crown starts at about 2 m.
 
    Rejected clusters are listed as `failed` with the reason (*"not trunk-like: ..."*). **Lower `min_surface_density` for sparse scans** (about 150 for UAV or distant terrestrial scans), or switch the check off with `reject_non_stems: false`. Free-standing poles (signposts, utility poles, a dead snag) are hollow vertical cylinders and pass; posts under a roof are rejected (above). Two cases are **flagged for the reviewer, not rejected** (a `warning`, and *◇ check: pole or shrub?* on the app's map), because a vehicle lidar cannot decide them: a **bare column** seen to 4 m or more with under 20 % of the material around it (`crown_share`) is a pole or a snag, but also a tall trunk whose crown is above the scanner's view (an old pine near the road); an object **under 3.6 m tall with a DBH of 30 cm or more** and almost nothing around it is a shrub, or a small tree whose crown starts below breast height (then the "DBH" is the crown's). On the test drive these flags picked out one pole, two dense shrubs and two small ornamental trees, and no tree with a crown. Exclude or keep them in the app; the review is saved and reapplied.
-7. **Quality flags.** A tree becomes a *warning* when its arc coverage is below 60 % (seen from one side, with a wider interval), its CI is wide, or its inlier ratio is low (clutter). It becomes *failed* when it can't be measured (too few band points, no valid circle, implausible lean or size). One tree failing never stops the run.
+7. **Quality flags.** A tree becomes a *warning* when its arc coverage is below 40 % (`min_arc_coverage`; below 60 % it passes with a note and a wider interval), its CI is wide, or its inlier ratio is low (clutter). It becomes *failed* when it can't be measured (too few band points, no valid circle, implausible lean or size), or *canopy* when it can't be measured but [rises into a tree crown](#no-trunk-found-use-the-canopy). One tree failing never stops the run.
 
 On synthetic plots with known truth (5 plots × 30 trees): all 150 trees found, no false detections, DBH RMSE about 0.25 cm, and the 95 % interval contained the true DBH for every tree. **Real scans have larger errors, so calibrate before relying on the intervals.**
+
+## No trunk found: use the canopy
+
+A crown often hides its own trunk. When an object is rejected but rises without a gap into a tree crown, it is kept with status `canopy` (`fit.canopy_fallback`, on by default): a **low-probability tree**, with a position and no DBH. It is on the maps and in the exports, and left out of DBH and basal-area totals.
+
+- **What counts as a crown:** within 2.5 m, at least 4 m² of material at least 1.5 m deep, reaching 4 m or more above ground (`canopy_min_height`), and scattered in all directions as foliage is. Roofs, walls and wires are smooth, so they do not count.
+- **What stays rejected:** objects recognised as something else (roof posts, lamp posts, walls, low shrubs), and anything within 3 m of a measured tree or of another tree of this kind.
+- **The position** is that of the object under the crown, not the middle of the crown.
+- **Check them.** On three clips of real scans it kept 90 of 274 rejected objects. Many stand at the foot of large oaks, but in a dense hedge or tree line the count is only a rough guide. None has been checked in the field.
 
 ## Limb removal for rejected clusters
 
@@ -57,7 +66,7 @@ The pipeline has been run on a real 11-minute drive at a rural site in north Flo
 
 ## Stems that are only partly visible
 
-When the scan sees only one side of a trunk, the program still measures it, says how much of the circumference it saw (`arc_coverage`), **flags it as a `warning`** below 60 %, and **widens its interval** for the part it could not see. A round stem is measured well even from half its circumference (0.1-0.2 cm error in simulation); a stem that is not round cannot be recognised from one side and can be off by more than 10 %. With `--complete-partial` (app: *Complete partly seen stems*), a flagged stem is also measured over a taller window, where a moving scanner may have seen other sides.
+When the scan sees only one side of a trunk, the program still measures it, says how much of the circumference it saw (`arc_coverage`), **flags it as a `warning`** below 40 %, and **widens its interval** for the part it could not see. A round stem is measured well even from half its circumference (0.1-0.2 cm error in simulation); a stem that is not round cannot be recognised from one side and can be off by more than 10 %. With `--complete-partial` (app: *Complete partly seen stems*), a flagged stem is also measured over a taller window, where a moving scanner may have seen other sides.
 
 What to do: scan from at least two sides where you can; review the flagged trees (filter by `warning`, or sort by `arc_coverage`); and tape-measure some of them for [calibration](calibration.md).
 

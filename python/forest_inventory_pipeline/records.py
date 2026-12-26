@@ -37,6 +37,11 @@ STATUS_EXCLUDED = "excluded"
 #: rejected by the checks, but kept as a tree by a reviewer: a position without a measured
 #: DBH. In the CSV, GeoJSON, GPX and DXF (as a marker); left out of DBH and basal-area totals
 STATUS_ADDED = "added"
+#: no trunk could be measured, but the candidate rises into a tree crown (canopy.py): a
+#: low-probability tree with a position and no DBH; exported and totalled like ``added``
+STATUS_CANOPY = "canopy"
+#: trees known only by their position
+STATUSES_WITHOUT_DBH = (STATUS_ADDED, STATUS_CANOPY)
 
 
 @dataclass
@@ -97,14 +102,14 @@ class TreeRecord:
     @property
     def fitted(self) -> bool:
         return (
-            self.status not in (STATUS_FAILED, STATUS_EXCLUDED, STATUS_ADDED)
+            self.status not in (STATUS_FAILED, STATUS_EXCLUDED, *STATUSES_WITHOUT_DBH)
             and np.isfinite(self.dbh)
         )
 
     @property
     def located(self) -> bool:
-        """A tree whose position goes on the map: measured, or added by a reviewer."""
-        return (self.fitted or self.status == STATUS_ADDED) and bool(np.isfinite(self.x))
+        """A tree whose position goes on the map: measured, or known without a DBH."""
+        return (self.fitted or self.status in STATUSES_WITHOUT_DBH) and bool(np.isfinite(self.x))
 
     def to_row(self, unit: str = "m") -> dict[str, Any]:
         """

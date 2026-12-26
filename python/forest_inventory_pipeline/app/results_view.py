@@ -11,7 +11,7 @@ from forest_inventory_pipeline.app.styles import (
     CATEGORY_STYLE, NOT_MEASURED, SERIES_ESTIMATE, SERIES_TRUTH, STATUS_STYLE,
     DisplayUnits, map_category,
 )
-from forest_inventory_pipeline.records import STATUS_FAILED, STATUS_OK, STATUS_WARNING
+from forest_inventory_pipeline.records import STATUS_CANOPY, STATUS_FAILED, STATUS_OK, STATUS_WARNING
 from forest_inventory_pipeline.traits.dbh.robust_fit import FitParams, band_points, residuals
 
 
@@ -57,7 +57,7 @@ def summary_row(df: pd.DataFrame, extent: np.ndarray, truth, units: DisplayUnits
     cols[0].metric(
         "Trees fitted",
         f"{len(fitted)} / {len(df)}",
-        help=f"{(df.status == STATUS_OK).sum()} ok, {(df.status == STATUS_WARNING).sum()} with warnings, {(df.status == STATUS_FAILED).sum()} failed",
+        help=f"{(df.status == STATUS_OK).sum()} ok, {(df.status == STATUS_WARNING).sum()} with warnings, {(df.status == STATUS_CANOPY).sum()} from the canopy only (no DBH), {(df.status == STATUS_FAILED).sum()} failed",
     )
     cols[1].metric("Mean DBH", f"{fitted.dbh_d.mean():.1f} {units.dl}" if len(fitted) else "—")
     cols[2].metric(
@@ -82,11 +82,11 @@ def summary_row(df: pd.DataFrame, extent: np.ndarray, truth, units: DisplayUnits
             )
 
 
-MIN_MARKER_PX = 6  # the smallest a scaled-down marker may get, so it stays visible and clickable
+MIN_MARKER_PX = 5  # the smallest a scaled-down marker may get, so it stays visible and clickable
 
 
 def _marker_size(size, style):
-    """Marker diameter in px, shrunk by the category's ``size_scale`` (triangles) but not below 6."""
+    """Marker diameter in px, shrunk by the category's ``size_scale`` (trees) but not below 5."""
     scale = style.get("size_scale", 1.0)
     return size if scale == 1.0 else np.maximum(np.asarray(size, dtype=float) * scale, MIN_MARKER_PX)
 
@@ -97,6 +97,8 @@ def _status_legend_traces(fig, df, x, y, sizes=None, hover=None):
         sub = df[cat == key]
         if sub.empty:
             continue
+        size = _marker_size(sizes(sub) if sizes else 10, style)
+        rim = style.get("rim")
         fig.add_trace(
             go.Scatter(
                 x=sub[x],
@@ -106,8 +108,9 @@ def _status_legend_traces(fig, df, x, y, sizes=None, hover=None):
                 marker=dict(
                     color=style["color"],
                     symbol=style["symbol"],
-                    size=_marker_size(sizes(sub) if sizes else 10, style),
-                    line=dict(width=2, color="rgba(252,252,251,0.9)"),
+                    size=size,
+                    opacity=1 if rim else None,  # else 0.7: black would look grey
+                    line=dict(width=1 if rim else 2, color=rim or "rgba(252,252,251,0.9)"),
                     sizemode="diameter",
                 ),
                 customdata=sub[["tree_id"]].to_numpy(),
@@ -123,12 +126,18 @@ def plot_map(df: pd.DataFrame, truth, units: DisplayUnits):
     d["hover"] = [
         f"<b>Tree {r.tree_id}</b> · {STATUS_STYLE[r.status]['label']}<br>"
         + (
-            f"DBH {r.dbh_d:.1f} {units.dl} [{r.ci_low_d:.1f}–{r.ci_high_d:.1f}]<br>"
+            f"DBH {'at least ' if str(r.dbh_method).startswith('visible width') else ''}"
+            f"{r.dbh_d:.1f} {units.dl} [{r.ci_low_d:.1f}–{r.ci_high_d:.1f}]<br>"
             if r.status not in NOT_MEASURED
             else f"{r.message}<br>"
         )
         + f"x {r.x:.2f} · y {r.y:.2f}<br>ground {r.ground_z:.2f} {units.ul} · DBH plane {r.bh_elevation:.2f} {units.ul}"
-        + (f"<br>{r.message}" if r.status == STATUS_WARNING else "")
+        + (
+            f"<br>{r.arc_coverage:.0%} of the trunk's outline seen, "
+            f"{r.inlier_ratio:.0%} of points on the trunk<br>{r.message}".replace("%", " %", 2)
+            if r.status == STATUS_WARNING
+            else ""
+        )
         for r in d.itertuples()
     ]
     _status_legend_traces(
@@ -136,7 +145,9 @@ def plot_map(df: pd.DataFrame, truth, units: DisplayUnits):
         d,
         "x",
         "y",
-        sizes=lambda s: np.clip(np.nan_to_num(s.dbh * 40, nan=8), 8, 40),
+        sizes=lambda s: np.clip(
+            np.nan_to_num(s.dbh * 40, nan=20 if (s.status == STATUS_CANOPY).all() else 8), 8, 40
+        ),
         hover=lambda s: "%{text}<extra></extra>",
     )
     if truth:
@@ -174,8 +185,9 @@ def plot_dbh_ci(df: pd.DataFrame, truth, units: DisplayUnits):
     d = df[~df.status.isin(NOT_MEASURED)].sort_values("dbh_d")
     d = d.assign(rank=np.arange(len(d)))
     fig = go.Figure()
-    for status, style in STATUS_STYLE.items():
-        sub = d[d.status == status]
+    cat = map_category(d)
+    for key, style in CATEGORY_STYLE.items():
+        sub = d[cat == key]
         if sub.empty:
             continue
         fig.add_trace(

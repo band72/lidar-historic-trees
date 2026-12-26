@@ -924,6 +924,13 @@ def sidebar_fit(mode: str = "stem_inventory") -> FitParams | None:
             ["flag", "reject", "off"], key="f_short", disabled=not trunk_check,
         )
     with s.expander("Partly seen stems"):
+        canopy_fallback = st.toggle(
+            "Use the canopy when no trunk is found",
+            key="f_canopy",
+            help="A rejected object that rises into a tree crown is kept as a low-probability "
+            "tree: a position without a DBH, drawn as a white circle and left out of DBH and "
+            "basal-area totals. At most one per 3 m, and none beside a measured tree.",
+        )
         complete = st.toggle(
             "Complete partly seen stems",
             key="f_complete",
@@ -995,6 +1002,7 @@ def sidebar_fit(mode: str = "stem_inventory") -> FitParams | None:
         ovality_sd=ovality / 100,
         complete_partial_stems=complete,
         rain_retry=rain_retry,
+        canopy_fallback=canopy_fallback,
         rain_cutoff_deg=float(rain_cut),
         reject_non_stems=trunk_check,
         reject_roof_posts=roof,

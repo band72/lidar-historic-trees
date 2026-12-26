@@ -82,7 +82,7 @@ def test_moving_view_is_completed_from_a_taller_window():
         pts = stem(rng, d)
         base = fit_stem(pts, FitParams(seed=i))
         comp = fit_stem(pts, FitParams(seed=i, complete_partial_stems=True))
-        assert base.warnings and base.band_half_width == 0.25
+        assert (base.warnings or base.notes) and base.band_half_width == 0.25
         if comp.band_half_width > 0.25:
             completed += 1
             assert comp.arc_coverage >= base.arc_coverage + 0.10

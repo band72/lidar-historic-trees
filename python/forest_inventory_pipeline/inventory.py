@@ -39,7 +39,7 @@ from typing import Callable, Mapping, Sequence
 import numpy as np
 from scipy.spatial import KDTree
 
-from . import exclusions, rain
+from . import canopy, exclusions, rain
 from .errors import FitError, InputDataError, ParameterError, StageError
 from .structures import OverheadIndex
 from .guards import (  # noqa: F401  (part of this module's interface)
@@ -58,6 +58,7 @@ from .plugins import ExportContext, load_plugins, registry
 from .preprocess.height_normalization import interpolate_ground_z
 from .records import (
     STATUS_ADDED,
+    STATUS_CANOPY,
     STATUS_EXCLUDED,
     STATUS_FAILED,
     STATUS_OK,
@@ -1189,10 +1190,12 @@ def fit_trees(
     if progress:
         progress(1.0, "fitting done")
     records = dedupe_stems(records)
+    if fit.canopy_fallback and fit.reject_non_stems and overhead is not None:
+        records = canopy.keep_crowned(records, overhead, fit.canopy_min_height)
     s = summarize(records)
     logger.info(
-        f"fitted {s['ok']} ok, {s['warning']} with warnings, {s['failed']} failed "
-        f"of {s['total']} instances in {time.perf_counter() - t0:.1f}s"
+        f"fitted {s['ok']} ok, {s['warning']} with warnings, {s['canopy']} from the canopy "
+        f"only, {s['failed']} failed of {s['total']} instances in {time.perf_counter() - t0:.1f}s"
     )
     if fit.rain_retry:
         n_rain = sum(is_recovered(r) for r in records)
@@ -1300,7 +1303,7 @@ def apply_additions(
     )
     out = []
     for r in records:
-        if r.tree_id in reasons and r.status == STATUS_FAILED:
+        if r.tree_id in reasons and r.status in (STATUS_FAILED, STATUS_CANOPY):
             reason = reasons[r.tree_id]
             note = (
                 "kept as a tree by reviewer"
@@ -1326,6 +1329,7 @@ def summarize(records: Sequence[TreeRecord]) -> dict:
         failed=statuses.count(STATUS_FAILED),
         excluded=statuses.count(STATUS_EXCLUDED),
         added=statuses.count(STATUS_ADDED),
+        canopy=statuses.count(STATUS_CANOPY),
         mean_dbh=float(dbh.mean()) if len(dbh) else float("nan"),
         basal_area_m2=float(np.sum(np.pi * (dbh / 2) ** 2)) if len(dbh) else 0.0,
     )
