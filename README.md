@@ -57,6 +57,7 @@ Open `results/trees.csv` in a spreadsheet, or `results/trees.dxf` in a CAD progr
 | [Development and roadmap](docs/development.md) | Tests, CI, releases, project layout, roadmap |
 | [Real-data findings](docs/real_data/README.md) | Results, images and the to-do list from a real 11-minute drive |
 | [Partly visible stems](docs/partly_visible_stems.md) | Simulations behind the one-sided-stem handling, with settings and limits |
+| [Rover simulation](simulation/README.md) | A rover and a drone scan a 3D forest, park and city in the browser; tune the detection settings with sliders |
 | [Roadmap](TODO.md) | What is done and what is open |
 
 

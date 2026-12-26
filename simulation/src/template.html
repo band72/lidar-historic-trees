@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tree trunk rover simulation</title>
+<meta name="claude:search" content="Interactive 3D LiDAR simulation. A rover and a drone scan a forest, a park and a city street by themselves while a trunk detection algorithm finds the trees and measures their diameter. Sliders change the scene, the vehicles, the scanner and every detection setting. Also known as a tree inventory or DBH simulator.">
+<!-- Built by simulation/build.py from simulation/src. Edit the sources, not this file. Three.js: MIT, see vendor/LICENSE-three.txt -->
+<style>/*STYLE*/</style>
+</head>
+<body>
+<canvas id="view" aria-label="3D view of the scanned area"></canvas>
+<header>
+  <h1>Tree trunk rover</h1>
+  <div class="seg" id="areas" role="group" aria-label="Area"></div>
+  <div class="seg" id="cams" role="group" aria-label="Camera"></div>
+  <div class="seg" id="looks" role="group" aria-label="View"></div>
+  <button id="tSetup" aria-pressed="true">Settings</button><button id="tResults" aria-pressed="true">Results</button>
+</header>
+<aside id="setup" aria-label="Settings"></aside>
+<aside id="results" aria-label="Results">
+  <h2>Trunks found</h2>
+  <div id="score"></div>
+  <ol id="steps"><li>Scan</li><li>Ground</li><li>Group</li><li>Fit</li><li>Check</li></ol>
+  <canvas id="slice" width="640" height="372" aria-label="Side view and breast-height section of the selected tree"></canvas>
+  <p id="why" style="margin:8px 0">Select a tree to see how its trunk was found.</p>
+  <div class="row" id="filter"></div>
+  <ul id="list"></ul>
+</aside>
+<footer>
+  <button id="play" aria-pressed="true">Pause</button><button id="restart">Restart</button>
+  <div id="bar"><i></i></div><span id="msg" role="status">Building the scene…</span>
+  <label>Speed <input id="speed" type="range" min="1" max="12" step="1" value="6"><output id="speedOut">6×</output></label>
+  <label><input id="tour" type="checkbox" checked> Tour all areas</label>
+</footer>
+<div id="load"><b>Growing trees…</b><small>This takes a few seconds</small></div>
+<script type="text/plain" id="src-detector">/*DETECTOR*/</script>
+<script type="text/plain" id="src-lidar">/*LIDAR*/</script>
+<script type="module">
+/*BUNDLE*/
+</script>
+</body>
+</html>
