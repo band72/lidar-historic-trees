@@ -52,7 +52,7 @@ None of the profiles changes the segmentation's cluster size beyond *Isolated Tr
 
 ## Airborne canopy screening and stem attempt
 
-In the app, choose **Airborne canopy screening + DBH attempt** under *Find trees*. The canopy pass first segments candidates in the selected height range (default 5–30 m). For each candidate, it estimates a horizontal center from the highest 2 % of returns. A separate stem pass segments returns from 1–4 m above ground; canopy-height returns are excluded from the DBH fit. A canopy center within 2 m of a low-height stem cluster is used to seed the full-height tapered fit. The lower returns refine the center and estimate the radius at breast height. A distant canopy peak is not forced onto a stem cluster. Canopy and stem candidate IDs are independent and are not guaranteed to correspond one-to-one.
+In the app, choose **Airborne canopy screening + DBH attempt** under *Find trees*. The canopy pass first segments candidates in the selected height range (default 5–30 m). For each candidate, it estimates a horizontal center from the highest 2 % of returns. A separate stem pass segments returns from 1–4 m above ground; canopy-height returns are excluded from the DBH fit. A canopy center within 2 m of a low-height stem cluster seeds the full-height tapered fit when that fit is switched on (`full_height_taper`, for example through the profile below); the normal breast-height fit does not use it. The lower returns refine the center and estimate the radius at breast height. A distant canopy peak is not forced onto a stem cluster. Canopy and stem candidate IDs are independent and are not guaranteed to correspond one-to-one.
 
 The user-saved **Airborne (relaxed stems)** profile in this installation enables the full-height taper fit, raises the maximum stem radius and tilt, lowers the assumed point density, and disables the trunk screen. This is an experimental recovery mode: it may produce estimates when the breast-height band is sparse, but can also fit branches or clutter. Review warning fits carefully; they are candidates for inspection, not validated DBH. On one exploratory USGS airborne crop, 9 of 11 stem candidates received estimates, all with warnings and weak trunk-surface support. That single crop is not an accuracy benchmark. Typical airborne LiDAR may still lack enough trunk returns for reliable DBH.
 
@@ -96,6 +96,7 @@ These sliders update every result instantly.
 | Fitting details | | Inlier tolerance, robust kernel scale, max DBH, max stem tilt, RANSAC iterations, bootstrap resamples |
 | Quality flags | | Thresholds that turn a tree's status into *warning* (arc coverage default 60 %), and the assumed *stem non-roundness* that widens the interval of partly seen stems |
 | Partly seen stems | off | *Complete partly seen stems*: measure flagged stems over a taller window so other heights complete the circle |
+| Limb removal (rain) | off, 65° | *Retry rejected clusters without their limbs*: a second try for clusters the fit rejected. *Limb cutoff angle*: flatter limbs are removed; a warning appears when the angle would also remove leaning trunks ([details](how-it-works.md#limb-removal-for-rejected-clusters)) |
 | Merged trees | on, 15 cm | Splits clusters that contain several stems, which recovers trees the segmentation merged |
 
 ## The main area

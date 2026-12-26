@@ -34,6 +34,10 @@ from .preprocess import segment_ground, normalize_height
 import typer
 
 
+#: exit code of `fip inventory` when trees were measured but an export format failed
+EXIT_INCOMPLETE = 3
+
+
 def log_config(callable: Callable):
     def wrapper(*args, **kwargs):
         config = callable(*args, **kwargs)
@@ -480,7 +484,7 @@ def inventory(
             fit_cfg["dbh_offset"] = dbh_offset_cm / 100.0
         fp = FitParams(**fit_cfg)
         inv.log_run_settings(gp, sp, fp)
-        for issue in inv.check_band_inside_slice(fp, sp):
+        for issue in inv.check_fit_settings(fp, sp):
             logger.warning(issue)
 
         if tile is not None:
@@ -520,7 +524,10 @@ def inventory(
                if tiles_info is not None else {}),
             **_resources(cloud, tiles_info),
         )
-        written = inv.export_records(records, output_dir, export, ctx, options=export_opts)
+        export_errors: list[str] = []
+        written = inv.export_records(
+            records, output_dir, export, ctx, options=export_opts, errors=export_errors
+        )
         s = inv.summarize(records)
         logger.info(
             f"done: {s['ok']} ok, {s['warning']} warnings, {s['failed']} failed, {s['excluded']} excluded"
@@ -536,6 +543,12 @@ def inventory(
             )
         for w in written:
             logger.info(f"wrote {w}")
+        if export_errors:
+            logger.error(
+                f"incomplete: {len(export_errors)} of {len(export)} export formats could not be "
+                f"written ({'; '.join(export_errors)})"
+            )
+            sys.exit(EXIT_INCOMPLETE)
     except (FIPError, typer.BadParameter) as exc:
         logger.error(str(exc))
         logger.debug("details", exc_info_str(exc))

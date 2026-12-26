@@ -24,7 +24,7 @@ P = python/forest_inventory_pipeline
 LINT = $(P)/app $(P)/plugins $(P)/inventory.py $(P)/records.py $(P)/errors.py \
        $(P)/calibration.py $(P)/synthetic.py $(P)/traits/dbh/robust_fit.py $(P)/fip.py \
        $(P)/georef.py $(P)/merge.py $(P)/tiling.py $(P)/profiles.py $(P)/structures.py \
-       $(P)/exclusions.py $(P)/drive.py $(P)/guards.py $(P)/rejections.py $(P)/units.py $(P)/crs.py tests/inventory plugins
+       $(P)/exclusions.py $(P)/drive.py $(P)/rain.py $(P)/guards.py $(P)/rejections.py $(P)/units.py $(P)/crs.py tests/inventory plugins
 
 .PHONY: lint
 lint:

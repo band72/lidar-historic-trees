@@ -39,7 +39,7 @@ from typing import Callable, Mapping, Sequence
 import numpy as np
 from scipy.spatial import KDTree
 
-from . import exclusions
+from . import exclusions, rain
 from .errors import FitError, InputDataError, ParameterError, StageError
 from .structures import OverheadIndex
 from .guards import (  # noqa: F401  (part of this module's interface)
@@ -64,7 +64,7 @@ from .records import (
     STATUS_WARNING,
     TreeRecord,
 )
-from .traits.dbh.robust_fit import FitParams, fit_stem
+from .traits.dbh.robust_fit import FitParams, band_points, fit_stem
 from .units import METRES_PER_UNIT as METRES_PER_UNIT_
 from .utils import logger
 
@@ -206,6 +206,12 @@ def check_band_inside_slice(fit: FitParams, seg: SegmentParams) -> list[str]:
             f"DBH band ends at {hi:.2f} m but the cluster slice ends at max_z={seg.max_z} m"
         )
     return issues
+
+
+def check_fit_settings(fit: FitParams, seg: SegmentParams) -> list[str]:
+    """Combinations of settings that are allowed but probably not intended, as warnings."""
+    lean = rain.lean_warning(fit)
+    return check_band_inside_slice(fit, seg) + ([lean] if lean else [])
 
 
 # --------------------------------------------------------------------------- stages
@@ -903,6 +909,9 @@ def fit_trees(
         it, posts under a roof are rejected (``fit.reject_roof_posts``).
 
     :param metrics: names of metric plugins to run (None = all registered).
+
+    :param center_hints: (N, 2) canopy peak centers. They seed the full-height tapered fit
+        (``fit.full_height_taper``) of a cluster within 2 m; the breast-height fit ignores them.
     """
     gp = ground_params or GroundParams()
     load_plugins()
@@ -927,6 +936,7 @@ def fit_trees(
         logger.info(
             f"canopy peak center hints matched {len(hint_for)} of {len(trees)} stem clusters "
             "within 2 m"
+            + ("" if fit.full_height_taper else "; not used, because full_height_taper is off")
         )
     records: list[TreeRecord] = []
     t0 = time.perf_counter()
@@ -948,35 +958,58 @@ def fit_trees(
         # a larger step is a ditch, a wall or a hole: ground_check_tolerance deals with it
         return lift if np.isfinite(lift) and 0.005 < abs(lift) <= 0.5 else 0.0
 
+    def _measure(tid, pts):
+        """The stem fit, repeated above the ground around the trunk: (fit, lift, first circle)."""
+        hint = hint_for.get(tid)
+        sf = fit_stem(pts, fit, seed_offset=tid, center_hint=hint)
+        first = (sf.center_x, sf.center_y, sf.radius)
+        lift = _ground_lift(sf) if fit.trunk_ground_ring else 0.0
+        if lift:
+            shifted = pts.copy()
+            shifted[:, 2] += lift
+            try:
+                sf = fit_stem(shifted, fit, seed_offset=tid, center_hint=hint)
+            except FitError as exc:
+                logger.debug(f"tree {tid}: kept the fit above the unlevelled ground: {exc}")
+                lift = 0.0
+        return sf, lift, first
+
+    def _without_limbs(tid, pts):
+        """Second try for a rejected cluster: (fit, lift, first circle, trunk points) or None."""
+        # removing points cannot help a cluster that has too few of them at breast height
+        if len(band_points(pts, fit)) < fit.min_band_points:
+            return None
+        try:
+            keep = rain.trunk_points(pts, fit.rain_cutoff_deg)
+            if keep.all():
+                return None
+            sf, lift, first = _measure(tid, pts[keep])
+            rain.require_clear_view(sf, fit)
+        except FitError as exc:
+            logger.debug(f"tree {tid}: also rejected without its limb points: {exc}")
+            return None
+        except Exception:  # an extra try must not replace the reason of the first one
+            logger.exception(f"tree {tid}: unexpected error during limb removal")
+            return None
+        return sf, lift, first, keep
+
     def _fit(item):
+        """(fit or None, why it was rejected at first, ground lift, first circle, trunk points)"""
         tid, pts = item
         try:
-            hint = hint_for.get(tid)
-            sf = fit_stem(pts, fit, seed_offset=tid, center_hint=hint)
-            if hint is not None and sf.dbh_method != "full-height taper":
-                sf.notes.append(
-                    f"canopy peak center ({hint[0]:.2f}, {hint[1]:.2f} m) "
-                    "seeded the stem fit; lower returns refined the center"
-                )
-            first = (sf.center_x, sf.center_y, sf.radius)
-            lift = _ground_lift(sf) if fit.trunk_ground_ring else 0.0
-            if lift:
-                shifted = pts.copy()
-                shifted[:, 2] += lift
-                try:
-                    corrected = fit_stem(shifted, fit, seed_offset=tid, center_hint=hint)
-                except FitError as exc:
-                    logger.debug(f"tree {tid}: kept the fit above the unlevelled ground: {exc}")
-                    lift = 0.0
-                else:
-                    corrected.notes[:0] = [n for n in sf.notes if "canopy peak" in n]
-                    sf = corrected
-            return sf, "", lift, first
-        except FitError as exc:
-            return None, str(exc), 0.0, None
+            try:
+                sf, lift, first = _measure(tid, pts)
+                return sf, "", lift, first, None
+            except FitError as exc:
+                reason = str(exc)
+            retry = _without_limbs(tid, pts) if fit.rain_retry else None
+            if retry is None:
+                return None, reason, 0.0, None, None
+            sf, lift, first, keep = retry
+            return sf, reason, lift, first, keep
         except Exception as exc:  # unexpected numeric failure: log with traceback, keep going
             logger.exception(f"tree {tid}: unexpected error during fit")
-            return None, f"internal error: {type(exc).__name__}: {exc}", 0.0, None
+            return None, f"internal error: {type(exc).__name__}: {exc}", 0.0, None, None
 
     # the fits are independent and spend their time in numpy (which releases the GIL)
     n_workers = max(1, min(workers or 8, os.cpu_count() or 1, n or 1))
@@ -997,7 +1030,8 @@ def fit_trees(
             fits.append(_fit(item))
 
     # what is overhead is judged at the first fit: a few cm flip borderline roofs otherwise
-    for (tid, pts), (sf, reason, lift, first) in zip(items, fits):
+    for (tid, pts), (sf, reason, lift, first, trunk) in zip(items, fits):
+        rejected_at_first = reason if trunk is not None else ""
         if lift:  # heights above the ground around the trunk
             pts = pts.copy()
             pts[:, 2] += lift
@@ -1069,8 +1103,11 @@ def fit_trees(
                     shifted[:, 2] += off  # shift from biased gz to local 3 m L1 plane (gz - off)
                     try:
                         sf_corr = fit_stem(
-                            shifted, fit, seed_offset=tid, center_hint=hint_for.get(tid)
+                            shifted if trunk is None else shifted[trunk], fit, seed_offset=tid,
+                            center_hint=hint_for.get(tid),
                         )
+                        if trunk is not None:
+                            rain.require_clear_view(sf_corr, fit)
                         sf = sf_corr
                         rec.ground_z = gz - off
                         rec.bh_elevation = rec.ground_z + fit.breast_height
@@ -1090,6 +1127,18 @@ def fit_trees(
                         "the ground around it (within 3 m): breast height, and so the DBH, may be "
                         "taken at the wrong level"
                     )
+        if trunk is not None:
+            if sf is None:  # the second try ended as a post, a wall or a roof: still rejected
+                logger.debug(f"tree {tid}: rejected without its limb points too: {reason}")
+                reason, street = rejected_at_first, False
+            else:
+                rec.extra["rain_filtered"] = "yes"
+                sf.warnings.insert(
+                    0,
+                    f"recovered by removing limb points (flatter than {fit.rain_cutoff_deg:g} deg, "
+                    f"{1.0 - trunk.mean():.0%} of its points); rejected at first: "
+                    f"{rejected_at_first}",
+                )
         if sf is None and not street and parents.get(tid, tid) != tid:
             # an extra stem split off a cluster that does not fit is a branch/clutter fragment;
             # one that fits but looks like a post or wall stays in the list for review
@@ -1145,7 +1194,15 @@ def fit_trees(
         f"fitted {s['ok']} ok, {s['warning']} with warnings, {s['failed']} failed "
         f"of {s['total']} instances in {time.perf_counter() - t0:.1f}s"
     )
+    if fit.rain_retry:
+        n_rain = sum(is_recovered(r) for r in records)
+        logger.info(f"limb removal recovered {n_rain} rejected clusters; review them (rain_filtered)")
     return records
+
+
+def is_recovered(record: TreeRecord) -> bool:
+    """A tree that fitted only after its limb points were removed (rain.py)."""
+    return record.fitted and record.extra.get("rain_filtered") == "yes"
 
 
 def dedupe_stems(records: list[TreeRecord]) -> list[TreeRecord]:
@@ -1153,7 +1210,8 @@ def dedupe_stems(records: list[TreeRecord]) -> list[TreeRecord]:
     Drop duplicate estimates of one stem (its points were split across two clusters).
 
     Two real stems cannot overlap at breast height, so when one fitted centre lies inside
-    another fitted circle, only the estimate with more band inliers is kept.
+    another fitted circle, only the estimate with more band inliers is kept. A tree recovered
+    by limb removal gives way to a normally fitted one that it overlaps at all.
     """
     fitted = [r for r in records if r.fitted]
     if len(fitted) < 2:
@@ -1162,16 +1220,22 @@ def dedupe_stems(records: list[TreeRecord]) -> list[TreeRecord]:
     radius = np.array([r.dbh / 2 for r in fitted])
     support = np.array([r.n_band_points * r.inlier_ratio for r in fitted])
     is_vw = np.array([(r.dbh_method or "").startswith("visible width") for r in fitted])
+    recovered = np.array([is_recovered(r) for r in fitted])
     tree = KDTree(xy)
     drop: set[int] = set()
-    for i in np.argsort(-support):
+    for i in np.lexsort((-support, recovered)):  # normally fitted trees first
         if fitted[i].tree_id in drop:
             continue
-        for j in tree.query_ball_point(xy[i], r=float(1.5 * radius.max())):
-            if j == i or fitted[j].tree_id in drop or support[j] > support[i]:
+        for j in tree.query_ball_point(xy[i], r=float(2.0 * radius.max())):
+            if j == i or fitted[j].tree_id in drop or recovered[j] < recovered[i]:
+                continue
+            if recovered[j] == recovered[i] and support[j] > support[i]:
                 continue
             scale = 1.5 if (is_vw[i] or is_vw[j]) else 1.0
-            if np.linalg.norm(xy[i] - xy[j]) < scale * max(radius[i], radius[j]):
+            reach = scale * max(radius[i], radius[j])
+            if recovered[j] != recovered[i]:
+                reach = max(reach, radius[i] + radius[j])
+            if np.linalg.norm(xy[i] - xy[j]) < reach:
                 drop.add(fitted[j].tree_id)
                 logger.debug(
                     f"tree {fitted[j].tree_id} duplicates tree {fitted[i].tree_id} (overlapping stems); dropped"
@@ -1316,9 +1380,11 @@ def export_records(
     stem: str = "trees",
     options: dict[str, dict] | None = None,
     metadata: bool = True,
+    errors: list[str] | None = None,
 ) -> list[Path]:
     """
-    Run each requested exporter. A failing exporter is logged and the rest still run.
+    Run each requested exporter. A failing exporter is logged and the rest still run; pass a
+    list as ``errors`` to learn which failed (``"<format>: <reason>"``).
 
     With ``metadata`` also writes ``<stem>.prj`` (when the CRS WKT is known) and
     ``run.json``: inputs, units, CRS, parameters, summary, and every output's size and
@@ -1335,7 +1401,8 @@ def export_records(
             if r.fitted else r
             for r in records
         ]
-    written, errors, outputs = [], [], []
+    written, outputs = [], []
+    errors = [] if errors is None else errors
     for fmt in formats:
         try:
             exp = registry.exporter(fmt)

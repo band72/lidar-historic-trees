@@ -72,7 +72,7 @@ fip inventory plot.laz -o out --units ft --confidence 0.9 --ci-method bootstrap
 fip inventory plot.laz -o out -c config/inventory.yaml
 ```
 
-Exit codes: `0` success, `2` invalid input or settings (with a clear message), `1` unexpected error (full traceback in `fip.log`).
+Exit codes: `0` success, `2` invalid input or settings (with a clear message), `1` unexpected error (full traceback in `fip.log`), `3` the trees were measured but at least one export format could not be written (the others were; `run.json` and `fip.log` say which failed and why).
 
 ## Large clouds: tiles
 

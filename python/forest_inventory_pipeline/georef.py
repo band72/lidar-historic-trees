@@ -117,12 +117,29 @@ def _read_csv(path: Path, required: Sequence[str]) -> dict[str, np.ndarray]:
     return out
 
 
+def _usable_rows(d: dict[str, np.ndarray], needed: Sequence[str], path: Path) -> np.ndarray:
+    """Indices, in time order, of the rows with a number in every needed column."""
+    try:
+        values = np.stack([d[c].astype(float) for c in needed])
+    except ValueError as exc:
+        raise InputDataError(f"{path}: {', '.join(needed)} must be numbers ({exc})") from exc
+    ok = np.isfinite(values).all(axis=0)
+    if not ok.any():
+        raise InputDataError(f"{path} has no usable rows: {', '.join(needed)} are empty")
+    if not ok.all():
+        logger.warning(
+            f"{path}: skipped {int((~ok).sum())} of {len(ok)} rows without {', '.join(needed)}"
+        )
+    rows = np.flatnonzero(ok)
+    return rows[np.argsort(values[0, rows], kind="stable")]
+
+
 def read_trajectory(path: Path) -> tuple[np.ndarray, np.ndarray]:
     """``time_s, x, y[, z]`` (metres, local frame) -> times, xy."""
     d = _read_csv(path, ["time_s", "x", "y"])
-    t, xy = d["time_s"].astype(float), np.stack([d["x"], d["y"]], axis=1).astype(float)
-    order = np.argsort(t)
-    return t[order], xy[order]
+    rows = _usable_rows(d, ["time_s", "x", "y"], path)
+    xy = np.stack([d["x"][rows], d["y"][rows]], axis=1).astype(float)
+    return d["time_s"][rows].astype(float), xy
 
 
 @dataclass
@@ -161,12 +178,17 @@ def read_gnss_csv(path: Path) -> GnssFixes:
     """``time_s, lat, lon[, alt][, h_sd]`` in decimal degrees / metres."""
     d = _read_csv(path, ["time_s", "lat", "lon"])
     n = len(d["time_s"])
+    rows = _usable_rows(d, ["time_s", "lat", "lon"], path)
+    alt = d.get("alt", np.zeros(n)).astype(float)[rows]
+    known = np.isfinite(alt)
+    if not known.all():  # height hardly matters for the 2D fit: use the typical one
+        alt = np.where(known, alt, np.median(alt[known]) if known.any() else 0.0)
     return GnssFixes(
-        d["time_s"].astype(float),
-        d["lat"].astype(float),
-        d["lon"].astype(float),
-        d.get("alt", np.zeros(n)).astype(float),
-        d.get("h_sd", np.full(n, np.nan)).astype(float),
+        d["time_s"][rows].astype(float),
+        d["lat"][rows].astype(float),
+        d["lon"][rows].astype(float),
+        alt,
+        d.get("h_sd", np.full(n, np.nan)).astype(float)[rows],
         source=str(path),
     )
 

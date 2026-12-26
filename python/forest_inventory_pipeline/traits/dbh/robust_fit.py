@@ -103,6 +103,12 @@ class FitParams:
     #: fit a single tapered stem surface to every point in the segmented 1–4 m slice.
     #: Intended for airborne scans whose breast-height band is too sparse on its own.
     full_height_taper: bool = False
+    #: give clusters the stem fit rejected a second try without their limb points (see rain.py).
+    #: Trees that fit anyway are not touched; recovered ones are always warnings.
+    rain_retry: bool = False
+    #: limbs flatter than this many degrees above horizontal are removed in that second try.
+    #: Higher removes steeper limbs, but above 90 - max_tilt_deg also leaning trunks.
+    rain_cutoff_deg: float = 65.0
     #: reject clusters that are not trunk-like (shrubs, posts, walls, sparse scatter); see
     #: ``trunk_features``. On real mobile-lidar data most raw clusters are not trunks.
     reject_non_stems: bool = True
@@ -207,6 +213,11 @@ class FitParams:
 
         require(isinstance(self.full_height_taper, bool), "full_height_taper must be boolean")
         require(isinstance(self.pca_seed_filter, bool), "pca_seed_filter must be boolean")
+        require(isinstance(self.rain_retry, bool), "rain_retry must be boolean")
+        require(
+            45.0 <= self.rain_cutoff_deg <= 80.0,
+            f"rain_cutoff_deg must be in [45, 80] degrees, got {self.rain_cutoff_deg}",
+        )
 
         require(
             0.1 <= self.breast_height <= 5.0,

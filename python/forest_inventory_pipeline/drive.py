@@ -13,6 +13,7 @@ A segment is a point cloud file with its trajectory next to it:
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from pathlib import Path
@@ -63,6 +64,15 @@ def _drop_log_file(path: Path) -> None:
             h.close()
 
 
+def _exported_csv(folder: Path) -> bool:
+    """Did the latest run in ``folder`` write its tree table? (An older one may still be there.)"""
+    try:
+        outputs = json.loads((folder / "run.json").read_text(encoding="utf-8"))["outputs"]
+    except (OSError, ValueError, KeyError):
+        return False
+    return any(o.get("exporter") == "csv" for o in outputs)
+
+
 def run_drive(
     source: Path | Sequence[Path],
     gnss: Path,
@@ -109,7 +119,9 @@ def run_drive(
             try:
                 fip.inventory(inputs=[cloud], output_dir=d, **inventory_options)
             except SystemExit as exc:
-                if exc.code not in (0, None):
+                if exc.code == fip.EXIT_INCOMPLETE and _exported_csv(d):
+                    logger.warning(f"segment {name}: some outputs are missing; see {d / 'run.json'}")
+                elif exc.code not in (0, None):
                     raise InputDataError(f"measuring failed; see {d / 'fip.log'}") from None
             finally:
                 _drop_log_file(d / "fip.log")
