@@ -1,9 +1,11 @@
 """The browser simulation must find the same trunks as the Python pipeline."""
 
 import json
+import re
 import shutil
 import subprocess
 import sys
+from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
@@ -39,6 +41,7 @@ def _javascript(points: np.ndarray, fit: dict, tmp_path: Path) -> np.ndarray:
     "cloud, fit",
     [
         ("plot", {}),
+        ("plot", {"trunk_ground_ring": False}),
         ("plot", {"correct_ground_offset": True, "ground_check_tolerance": 0.05}),
         ("tree_rows_2022-03-08.laz", {}),
         ("shed_row_2022-03-08.laz", {}),
@@ -63,6 +66,37 @@ def test_simulation_detector_matches_python(cloud, fit, tmp_path):
         d = np.hypot(found[:, 0] - x, found[:, 1] - y)
         assert d.min() < 0.05
         assert found[d.argmin(), 2] == pytest.approx(dbh, abs=0.005)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
+def test_simulation_defaults_are_the_programs_defaults():
+    code = "console.log(JSON.stringify(require(process.argv[1]).DEFAULTS))"
+    cmd = ["node", "-e", code, str(SIM / "src" / "detector.js")]
+    js = json.loads(subprocess.run(cmd, capture_output=True, text=True, check=True).stdout)
+    python = {
+        "ground": asdict(inv.GroundParams()),
+        "segment": asdict(inv.SegmentParams()),
+        "fit": FitParams().to_dict(),
+    }
+    for section, values in js.items():
+        for key, value in values.items():
+            assert python[section][key] == value, f"{section}.{key}"
+
+
+def test_simulation_sliders_are_settings_of_the_program():
+    text = (SIM / "src" / "main.js").read_text(encoding="utf-8")
+    text = text[text.index("const D = [") : text.index("const PRESET")]
+    known = {
+        "ground": set(asdict(inv.GroundParams())),
+        "segment": set(asdict(inv.SegmentParams())),
+        "fit": set(FitParams().to_dict()),
+    }
+    count = 0
+    for section, rows in re.findall(r'^  \["[^"]+", "(\w+)", \[(.*)\]\],$', text, re.M):
+        for key in re.findall(r'\["([a-z_]+)", "', rows):
+            assert key in known[section], f"{section}.{key}"
+            count += 1
+    assert count > 45
 
 
 def test_simulation_page_is_up_to_date():

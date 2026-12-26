@@ -768,6 +768,31 @@ def ground_offset(ground: np.ndarray, ground_tree, x: float, y: float, gz: float
     return float(gz - coef[2])
 
 
+def ring_ground_level(ground: np.ndarray, ground_tree, x: float, y: float, radius: float) -> float:
+    """
+    Ground level at a trunk from the ground around it: the L1 plane through the ground points
+    0.3 to 1 m outside its surface (to 1.5 m if they do not surround it), evaluated at its
+    centre. The points nearest to a trunk lie on its root flare, not on the ground.
+    NaN when the ground is seen on fewer than 5 of 8 sides.
+    """
+    for width in (1.0, 1.5):
+        idx = np.sort(np.asarray(ground_tree.query_ball_point([x, y], radius + width), dtype=np.int64))
+        g = ground[idx] - [x, y, 0.0]
+        g = g[np.hypot(g[:, 0], g[:, 1]) > radius + 0.3]
+        sides = np.unique(np.floor(np.arctan2(g[:, 1], g[:, 0]) / (np.pi / 4)).astype(int) % 8)
+        if len(g) < 30 or len(sides) < 5:
+            continue
+        if len(g) > 4000:
+            g = g[np.linspace(0, len(g) - 1, 4000).astype(int)]
+        A = np.c_[g[:, :2], np.ones(len(g))]
+        w = np.ones(len(g))
+        for _ in range(5):
+            coef, *_ = np.linalg.lstsq(A * w[:, None], g[:, 2] * w, rcond=None)
+            w = 1.0 / np.sqrt(np.maximum(np.abs(g[:, 2] - A @ coef), 0.02))
+        return float(coef[2])
+    return float("nan")
+
+
 def process_cloud(
     xyz: np.ndarray,
     classification: np.ndarray | None,
@@ -836,6 +861,25 @@ def column_flag(top: float, crown_share: float, dbh: float) -> str:
     return ""
 
 
+def _street_object(overhead: OverheadIndex, sf, fit: FitParams) -> str:
+    """Why an accepted fit is a post or a piece of a wall ("" if it is neither)."""
+    if fit.reject_posts and sf.dbh < fit.post_max_dbh:
+        post = overhead.bare_post(sf.center_x, sf.center_y, sf.radius)
+        if post is not None and post.is_post():
+            return (
+                f"a post, not a trunk: a bare shaft that ends abruptly at {post.top:.1f} m "
+                "(lamp, sign or signal post?)"
+            )
+    if fit.reject_walls and sf.arc_coverage < 0.5:
+        share, length = overhead.wall(sf.center_x, sf.center_y, sf.radius)
+        if share >= 0.35 and length >= 1.1:
+            return (
+                f"part of a wall: {share:.0%} of the material around it lies on one vertical "
+                f"plane at least {length:.1f} m long"
+            )
+    return ""
+
+
 def fit_trees(
     trees: dict[int, np.ndarray],
     ground: np.ndarray,
@@ -889,6 +933,21 @@ def fit_trees(
     n = len(trees)
     items = sorted(trees.items())
 
+    def _idw(x: float, y: float) -> float:
+        return float(
+            interpolate_ground_z(
+                ground, np.array([[x, y]]), k=gp.idw_k, p=gp.idw_p, rmax=gp.idw_rmax,
+                kdtree=ground_tree,
+            )[0]
+        )
+
+    def _ground_lift(sf) -> float:
+        """How far the terrain model lies above the ground around this trunk (m)."""
+        x, y = sf.center_x, sf.center_y
+        lift = _idw(x, y) - ring_ground_level(ground, ground_tree, x, y, sf.radius)
+        # a larger step is a ditch, a wall or a hole: ground_check_tolerance deals with it
+        return lift if np.isfinite(lift) and 0.005 < abs(lift) <= 0.5 else 0.0
+
     def _fit(item):
         tid, pts = item
         try:
@@ -899,12 +958,25 @@ def fit_trees(
                     f"canopy peak center ({hint[0]:.2f}, {hint[1]:.2f} m) "
                     "seeded the stem fit; lower returns refined the center"
                 )
-            return sf, ""
+            first = (sf.center_x, sf.center_y, sf.radius)
+            lift = _ground_lift(sf) if fit.trunk_ground_ring else 0.0
+            if lift:
+                shifted = pts.copy()
+                shifted[:, 2] += lift
+                try:
+                    corrected = fit_stem(shifted, fit, seed_offset=tid, center_hint=hint)
+                except FitError as exc:
+                    logger.debug(f"tree {tid}: kept the fit above the unlevelled ground: {exc}")
+                    lift = 0.0
+                else:
+                    corrected.notes[:0] = [n for n in sf.notes if "canopy peak" in n]
+                    sf = corrected
+            return sf, "", lift, first
         except FitError as exc:
-            return None, str(exc)
+            return None, str(exc), 0.0, None
         except Exception as exc:  # unexpected numeric failure: log with traceback, keep going
             logger.exception(f"tree {tid}: unexpected error during fit")
-            return None, f"internal error: {type(exc).__name__}: {exc}"
+            return None, f"internal error: {type(exc).__name__}: {exc}", 0.0, None
 
     # the fits are independent and spend their time in numpy (which releases the GIL)
     n_workers = max(1, min(workers or 8, os.cpu_count() or 1, n or 1))
@@ -924,7 +996,11 @@ def fit_trees(
                 progress(i / max(n, 1), f"fitting tree {item[0]} ({i + 1}/{n})")
             fits.append(_fit(item))
 
-    for (tid, pts), (sf, reason) in zip(items, fits):
+    # what is overhead is judged at the first fit: a few cm flip borderline roofs otherwise
+    for (tid, pts), (sf, reason, lift, first) in zip(items, fits):
+        if lift:  # heights above the ground around the trunk
+            pts = pts.copy()
+            pts[:, 2] += lift
         # provisional position: centroid of band points (or all points)
         band = pts[np.abs(pts[:, 2] - fit.breast_height) <= fit.band_half_width]
         ref = band if len(band) else pts
@@ -932,7 +1008,7 @@ def fit_trees(
         if sf is not None:
             cx, cy = sf.center_x, sf.center_y
         if sf is not None and overhead is not None and fit.reject_non_stems and fit.reject_roof_posts:
-            rc = overhead.roof(sf.center_x, sf.center_y, sf.radius, fit.breast_height + 0.5, seed=tid)
+            rc = overhead.roof(*first, fit.breast_height + 0.5, seed=tid)
             if rc is not None:
                 logger.debug(
                     f"tree {tid}: roof check layer {rc.layer_fraction:.2f} span {rc.span:.2f} "
@@ -945,9 +1021,14 @@ def fit_trees(
                     "(a post of a shed, carport or pole barn?)"
                 )
                 sf = None
+        street = False
+        if sf is not None and overhead is not None and fit.reject_non_stems:
+            reason_ = _street_object(overhead, sf, fit)
+            if reason_:
+                reason, sf, street = reason_, None, True
         column = (float("nan"), float("nan"))
         if sf is not None and overhead is not None and fit.reject_non_stems:
-            column = overhead.column_profile(sf.center_x, sf.center_y, sf.radius)
+            column = overhead.column_profile(*first)
             kind, msg = column_check(column[0], column[1], sf.dbh, fit)
             action = {"pole": fit.pole_action, "short": fit.short_action}.get(kind, "off")
             if action == "reject":
@@ -956,16 +1037,7 @@ def fit_trees(
             elif action == "flag":
                 sf.warnings.append(msg)
 
-        gz = float(
-            interpolate_ground_z(
-                ground,
-                np.array([[cx, cy]]),
-                k=gp.idw_k,
-                p=gp.idw_p,
-                rmax=gp.idw_rmax,
-                kdtree=ground_tree,
-            )[0]
-        )
+        gz = _idw(cx, cy) - lift
         rec = TreeRecord(
             tree_id=tid,
             status=STATUS_FAILED,
@@ -981,6 +1053,7 @@ def fit_trees(
                 interpolate_ground_z(
                     ground, pts, k=gp.idw_k, p=gp.idw_p, rmax=gp.idw_rmax, kdtree=ground_tree
                 )
+                - lift
                 if keep_points
                 else None
             ),
@@ -1017,8 +1090,9 @@ def fit_trees(
                         "the ground around it (within 3 m): breast height, and so the DBH, may be "
                         "taken at the wrong level"
                     )
-        if sf is None and parents.get(tid, tid) != tid:
-            # an extra stem split off a cluster that does not fit is a branch/clutter fragment
+        if sf is None and not street and parents.get(tid, tid) != tid:
+            # an extra stem split off a cluster that does not fit is a branch/clutter fragment;
+            # one that fits but looks like a post or wall stays in the list for review
             logger.debug(f"split stem {tid} (cluster {parents[tid]}) dropped: {reason}")
             continue
         if sf is None:

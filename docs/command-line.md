@@ -45,7 +45,7 @@ fip inventory INPUT... [options]     # one or more files, or a folder of tiles
 | `--no-memory-check` | Process even when the estimated memory need (about 220 bytes per point, or the clustering step's neighbour arrays) exceeds the memory available |
 | `--tile SIZE` | Process a large cloud as square tiles of `SIZE` m (at least 20), each with an overlap buffer, and write one result ([details](#large-clouds-tiles)) |
 | `--tile-overlap M` | Buffer around each tile, in m (default 10; at least 5, less than half the tile) |
-| `-p, --profile NAME` | Start from a [site profile](web-app.md#site-profile-and-scanner) (`"Roadside / Farmstead"`, `Shrubs`, ..., or one you saved); `-c` files and other options override its values. Recorded in `run.json` |
+| `-p, --profile NAME` | Start from a [site profile](web-app.md#site-profile-and-scanner) (`"Roadside / Farmstead"`, `Shrubs`, ..., one you saved, or a profile file such as `park.json`); `-c` files and other options override its values. Recorded in `run.json` |
 | `--scanner NAME` | [Scanner profile](web-app.md#site-profile-and-scanner): `vehicle` (default), `backpack`, `tripod` or `drone`. Recorded in `run.json` |
 | `--complete-partial` | Complete stems seen from one side by measuring over a taller window ([details](how-it-works.md#stems-that-are-only-partly-visible)) |
 | `--model-sd S` | Override the systematic uncertainty (in `--units`) |

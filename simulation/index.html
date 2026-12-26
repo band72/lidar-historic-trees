@@ -35,6 +35,7 @@ footer label{display:flex;gap:6px;align-items:center;font-size:14px}footer input
 #load{position:fixed;inset:0;display:grid;place-content:center;text-align:center;background:#1b211ccc;font-size:19px;gap:4px}#load[hidden]{display:none}#load small{color:var(--soft);font-size:15px}
 @media(max-width:1080px){#results{width:300px}#setup{width:290px}}
 @media(max-width:820px){aside{top:auto;bottom:132px;height:44%;width:auto!important;left:12px!important;right:12px!important}h1{display:none}#msg{flex-basis:100%;order:-1}header{gap:5px}button{padding:6px 9px}}
+.note{margin:4px 0 8px;color:var(--soft);font-size:14px}#profName{width:100%;background:#2b332c;border:1px solid var(--line);border-radius:5px;padding:8px}
 </style>
 </head>
 <body>
@@ -80,7 +81,7 @@ const DEFAULTS = {
     min_stem_continuity: 0.8, max_interior_fraction: 0.2, stem_check_top: 2.5, crown_slice_dominance: 0.35,
     min_top_above_breast_height: 1.0, min_dbh: 0, min_surface_density: 600, adaptive_surface_density: false,
     min_trunk_inlier_ratio: 0.2, min_fit_arc_coverage: 0.25, one_sided_arc: 0.45, min_one_sided_inlier_ratio: 0.35,
-    reject_roof_posts: true, ground_check_tolerance: 0.5, correct_ground_offset: false, detect_root_flare: true, pole_action: "flag", pole_min_top: 4.0,
+    reject_roof_posts: true, ground_check_tolerance: 0.5, correct_ground_offset: false, trunk_ground_ring: true, reject_posts: true, post_max_dbh: 0.2, reject_walls: true, detect_root_flare: true, pole_action: "flag", pole_min_top: 4.0,
     short_action: "flag", short_max_top: 3.6, short_min_dbh: 0.3, flag_max_crown_share: 0.2, roof_layer_fraction: 0.2,
     roof_min_span: 0.3, complete_target_coverage: 0.85, max_relative_ci_width: 0.25, min_inlier_ratio: 0.3,
     split_stems: true, stem_gap: 0.15, seed: 0,
@@ -367,22 +368,31 @@ function groundOffset(gm, x, y, gz) {
   let id = gm.kd.ball([x, y], 3);
   if (id.length < 20) return NaN;
   if (id.length > 4000) { const s = id.length / 4000; id = Array.from({ length: 4000 }, (_, i) => id[Math.floor(i * s)]); }
+  return gz - planeAt(gm.G, id, x, y);
+}
+
+// ground level at a trunk from the ring 0.3-1 m outside it (inventory.ring_ground_level)
+function ringGround(gm, x, y, radius) {
+  for (const width of [1, 1.5]) {
+    let id = gm.kd.ball([x, y], radius + width).sort((a, b) => a - b).filter((i) => Math.hypot(gm.G[3 * i] - x, gm.G[3 * i + 1] - y) > radius + 0.3);
+    const sides = new Set(id.map((i) => (Math.floor(Math.atan2(gm.G[3 * i + 1] - y, gm.G[3 * i] - x) / (Math.PI / 4)) + 8) % 8));
+    if (id.length < 30 || sides.size < 5) continue;
+    if (id.length > 4000) { const m = id.length; id = Array.from({ length: 4000 }, (_, i) => id[Math.floor(i * (m - 1) / 3999)]); }
+    return planeAt(gm.G, id, x, y);
+  }
+  return NaN;
+}
+function planeAt(G, id, x, y) { // L1 plane through the points, evaluated at x, y
   const w = new Float64Array(id.length).fill(1);
-  let c = [0, 0, gz];
+  let c = null;
   for (let it = 0; it < 5; it++) {
     const A = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], b = [0, 0, 0];
-    id.forEach((i, j) => {
-      const v = [gm.G[3 * i] - x, gm.G[3 * i + 1] - y, 1], ww = w[j] * w[j];
-      for (let r = 0; r < 3; r++) { b[r] += ww * v[r] * gm.G[3 * i + 2]; for (let s = 0; s < 3; s++) A[r][s] += ww * v[r] * v[s]; }
-    });
+    id.forEach((i, j) => { const v = [G[3 * i] - x, G[3 * i + 1] - y, 1], ww = w[j] * w[j]; for (let r = 0; r < 3; r++) { b[r] += ww * v[r] * G[3 * i + 2]; for (let s = 0; s < 3; s++) A[r][s] += ww * v[r] * v[s]; } });
     c = solve(A, b);
     if (!c) return NaN;
-    id.forEach((i, j) => {
-      const e = Math.abs(gm.G[3 * i + 2] - c[0] * (gm.G[3 * i] - x) - c[1] * (gm.G[3 * i + 1] - y) - c[2]);
-      w[j] = 1 / Math.sqrt(Math.max(e, 0.02));
-    });
+    id.forEach((i, j) => { w[j] = 1 / Math.sqrt(Math.max(Math.abs(G[3 * i + 2] - c[0] * (G[3 * i] - x) - c[1] * (G[3 * i + 1] - y) - c[2]), 0.02)); });
   }
-  return gz - c[2];
+  return c[2];
 }
 
 // ------------------------------------------------------------------ Quickshift++ (cpp/quickshift)
@@ -877,6 +887,39 @@ class Overhead {
     return [col.length >= 20 ? percentile(col, 99) : NaN, crown / Math.max(1, crown + col.length)];
   }
 }
+Overhead.prototype.post = function (x, y, radius) { // OverheadIndex.bare_post
+  const p = this.p, r = Math.max(radius, 0.05), core = [], shell = [], ring = [], far = [];
+  for (const i of this.kd.ball([x, y], 4)) {
+    const d = Math.hypot(p[3 * i] - x, p[3 * i + 1] - y), z = p[3 * i + 2];
+    if (d < r + 0.15) { if (z > 1.5) core.push(z); } else if (d < r + 0.7) { shell.push(z); ring.push([z, Math.floor(Math.atan2(p[3 * i + 1] - y, p[3 * i] - x) / (Math.PI / 4)) & 7]); }
+    if (d >= 1) far.push(z);
+  }
+  if (core.length < 20) return null;
+  core.sort((a, b) => a - b);
+  let top = core[core.length - 1];
+  for (let i = 1; i < core.length; i++) if (core[i] - core[i - 1] > 0.5) { top = core[i - 1]; break; }
+  const n = Math.max(0, Math.ceil((top - 2.8) / 0.2 - 1e-9));
+  const slices = (L) => Array.from({ length: n }, (_, k) => { const h = 1.8 + 0.2 * k; return L.filter((z) => z >= h && z < h + 0.2).length; });
+  const enough = n ? Math.max(1, 0.2 * percentile(slices(core), 50)) : 1, a = slices(shell).filter((v) => v >= enough).length; // stray points are not branches
+  const side = new Int32Array(8); for (const [z, k] of ring) if (z >= top - 2.5 && z < top - 1) side[k]++;
+  const sides = side.filter((v) => v >= 3).length; // a tree's own crown wraps it; a neighbour's reaches a lamp from one side
+  const dens = (lo, hi) => core.filter((z) => z > lo && z <= hi).length / (hi - lo);
+  const attached = n ? a / n : 1, end = dens(top - 0.8, top - 0.1) / Math.max(1, dens(1.6, Math.max(2, top - 0.8))), seen = far.filter((z) => z > top + 0.5).length;
+  return { top, is: top >= 2.8 && top <= 15 && attached <= 0.55 && end >= 0.5 && seen >= 100 && sides < 6 };
+};
+Overhead.prototype.wall = function (x, y, radius) { // OverheadIndex.wall
+  const p = this.p, id = this.kd.ball([x, y], 1.5).filter((i) => p[3 * i + 2] < 3.5), n = id.length;
+  if (n < 60) return [0, 0];
+  const m = Math.floor((radius + 0.08) / 0.02), dx = id.map((i) => p[3 * i] - x), dy = id.map((i) => p[3 * i + 1] - y);
+  let best = 0, cells = 0;
+  for (let k = 0; k < 90; k++) {
+    const a = Math.PI * k / 90, c = Math.cos(a), s = Math.sin(a), N = new Int32Array(2 * m + 1), e = dx.map((v, i) => v * c + dy[i] * s);
+    for (const v of e) for (let j = Math.max(0, Math.ceil((v - 0.03) / 0.02) + m); j <= Math.min(2 * m, Math.floor((v + 0.03) / 0.02) + m); j++) N[j]++;
+    let q = 0; for (let j = 1; j <= 2 * m; j++) if (N[j] > N[q]) q = j;
+    if (N[q] > best) { best = N[q]; const S = new Set(); e.forEach((v, i) => { if (Math.abs(v - (q - m) * 0.02) < 0.03) S.add(Math.floor((dy[i] * c - dx[i] * s) / 0.1)); }); cells = S.size; }
+  }
+  return [best / n, cells * 0.1];
+};
 function columnCheck(top, share, dbh, f) {
   if (!Number.isFinite(top) || !Number.isFinite(share) || share >= f.flag_max_crown_share) return ["", ""];
   if (top >= f.pole_min_top) return ["pole", `bare column to ${top.toFixed(1)} m with almost nothing around it (${pct(share)}): a pole or a dead snag? (or a tall trunk whose crown is above the scanner's view)`];
@@ -916,29 +959,44 @@ class Detector {
     let trees = seg.trees, parent = new Map();
     if (f.split_stems) ({ trees, parent } = splitMultiStem(trees, f));
     let recs = [];
-    for (const [id, pts] of [...trees].sort((a, b) => a[0] - b[0])) {
-      let s = null, reason = "";
-      try { s = fitStem(pts, f, id); } catch (x) { if (!(x instanceof FitError)) throw x; reason = x.message; }
+    const tryFit = (q, id) => { try { return [fitStem(q, f, id), ""]; } catch (e) { if (!(e instanceof FitError)) throw e; return [null, e.message]; } };
+    for (let [id, pts] of [...trees].sort((a, b) => a[0] - b[0])) {
+      let [s, reason] = tryFit(pts, id), lift = 0;
+      const first = s && [s.x, s.y, s.radius]; // overhead checks use the first fit, as in Python
+      if (s && f.trunk_ground_ring) { // heights above the ground around the trunk, not above its root flare
+        const o = gr.m.idw(s.x, s.y) - ringGround(gr.m, s.x, s.y, s.radius);
+        if (Math.abs(o) > 0.005 && Math.abs(o) <= 0.5) {
+          const q = pts.slice(); for (let i = 2; i < q.length; i += 3) q[i] += o;
+          const [c] = tryFit(q, id);
+          if (c) { s = c; pts = q; lift = o; }
+        }
+      }
       const band = bandOf(pts, f), ref = band.length ? band : pts, m = ref.length / 3;
       let x = median(Array.from({ length: m }, (_, i) => ref[3 * i])), y = median(Array.from({ length: m }, (_, i) => ref[3 * i + 1]));
       if (s) { x = s.x; y = s.y; }
       if (s && f.reject_non_stems) {
-        const rc = f.reject_roof_posts ? over.roof(x, y, s.radius, f.breast_height + 0.5, id) : null;
+        const rc = f.reject_roof_posts ? over.roof(...first, f.breast_height + 0.5, id) : null;
         if (rc && rc.layer >= f.roof_layer_fraction && rc.span >= f.roof_min_span) { reason = `under a roof: ${pct(rc.layer)} of the material around ${rc.height.toFixed(1)} m above it lies on one smooth plane (a post of a shed, carport or pole barn?)`; s = null; }
+        const post = s && f.reject_posts && s.dbh < f.post_max_dbh ? over.post(x, y, s.radius) : null;
+        if (post && post.is) { reason = `a post, not a trunk: a bare shaft that ends abruptly at ${post.top.toFixed(1)} m (lamp, sign or signal post?)`; s = null; }
+        if (s && f.reject_walls && s.coverage < 0.5) {
+          const [share, len] = over.wall(x, y, s.radius);
+          if (share >= 0.35 && len >= 1.1) { reason = `part of a wall: ${pct(share)} of the material around it lies on one vertical plane at least ${len.toFixed(1)} m long`; s = null; }
+        }
         if (s && f.reject_roof_posts) {
-          const [kind, msg] = columnCheck(...over.column(x, y, s.radius), s.dbh, f), act = kind === "pole" ? f.pole_action : kind === "short" ? f.short_action : "off";
+          const [kind, msg] = columnCheck(...over.column(...first), s.dbh, f), act = kind === "pole" ? f.pole_action : kind === "short" ? f.short_action : "off";
           if (act === "reject") { reason = "rejected: " + msg; s = null; } else if (act === "flag") s.warnings.push(msg);
         }
       }
-      if (!s && parent.has(id) && parent.get(id) !== id) continue; // a branch fragment split off a cluster
-      let gz = gr.m.idw(x, y);
+      if (!s && !/^(a post|part of a wall)/.test(reason) && parent.has(id) && parent.get(id) !== id) continue; // a branch fragment split off a cluster; posts and walls stay listed
+      let gz = gr.m.idw(x, y) - lift;
       if (s && f.ground_check_tolerance > 0) {
         const o = groundOffset(gr.m, x, y, gz);
         if (Math.abs(o) > f.ground_check_tolerance) {
           let c = null;
           if (f.correct_ground_offset) { // fit again with heights above the plane through the ground within 3 m
             const q = pts.slice(); for (let i = 2; i < q.length; i += 3) q[i] += o;
-            try { c = fitStem(q, f, id); } catch (e) { if (!(e instanceof FitError)) throw e; }
+            [c] = tryFit(q, id);
           }
           if (c) { s = c; gz -= o; x = s.x; y = s.y; s.notes.push(`ground corrected by ${(-o).toFixed(2)} m to local 3 m plane`); }
           else s.warnings.push(`ground under this stem is ${Math.abs(o).toFixed(1)} m ${o < 0 ? "below" : "above"} the ground around it`);
@@ -3216,13 +3274,12 @@ const G = [
 const D = [ // detection settings: name in config/inventory.yaml, factor to its unit
   ["Find the ground", "ground", [["cloth_resolution", "Cloth resolution", [0.2, 2, 0.05], 0.5, "m"], ["class_threshold", "Ground class threshold", [0.05, 1.5, 0.05], 0.5, "m"], ["rigidness", "Cloth rigidness", [1, 3, 1], 3], ["refine_tolerance", "Refinement tolerance", [0.05, 0.6, 0.01], 0.15, "m"]]],
   ["Group points into trees", "segment", [["min_z", "Slice from", [0.3, 2, 0.1], 1, "m"], ["max_z", "Slice to", [2, 10, 0.1], 4, "m"], ["k", "Neighbours k", [10, 400, 5], 150], ["beta", "Density β", [0.05, 0.95, 0.05], 0.5], ["voxel_size", "Voxel size", [0.05, 0.4, 0.01], 0.15, "m"], ["min_tree_points", "Minimum points per tree", [10, 1000, 10], 50], ["lower_trunk_cores", "Cores on lower trunk only", null, false]]],
-  ["Fit the trunk", "fit", [["breast_height", "Breast height", [0.8, 2, 0.01], 1.3, "m"], ["band_half_width", "Band half width", [0.05, 0.6, 0.01], 0.25, "m"], ["min_band_points", "Minimum band points", [10, 300, 5], 30], ["inlier_tolerance", "Inlier tolerance", [0.5, 8, 0.1], 2, "cm", 0.01], ["kernel_scale", "Outlier kernel", [0.5, 12, 0.1], 3, "cm", 0.01], ["ransac_iterations", "Circle guesses", [50, 6000, 50], 2000], ["min_radius", "Smallest radius", [1, 20, 0.5], 2.5, "cm", 0.01], ["max_radius", "Largest radius", [15, 150, 1], 75, "cm", 0.01], ["max_tilt_deg", "Maximum lean", [3, 45, 0.5], 22.5, "°"], ["split_stems", "Split merged stems", null, true], ["stem_gap", "Gap between stems", [2, 60, 1], 15, "cm", 0.01], ["correct_ground_offset", "Correct raised ground at the trunk", null, false], ["ground_check_tolerance", "Ground offset allowed", [0, 1, 0.01], 0.5, "m"], ["complete_partial_stems", "Complete partly seen stems", null, false], ["full_height_taper", "Fit the whole slice (airborne)", null, false]]],
-  ["Is it a trunk?", "fit", [["reject_non_stems", "Trunk checks", null, true], ["min_stem_dominance", "Points on the trunk surface", [0, 100, 1], 50, "%", 0.01], ["min_stem_continuity", "Continuous over height", [0, 100, 1], 80, "%", 0.01], ["max_interior_fraction", "Points allowed inside", [0, 100, 1], 20, "%", 0.01], ["min_surface_density", "Surface density", [0, 2000, 10], 600, "/m²"], ["adaptive_surface_density", "Adapt density to distance", null, false], ["min_trunk_inlier_ratio", "Band points on the circle", [0, 100, 1], 20, "%", 0.01], ["min_fit_arc_coverage", "Circle seen, at least", [0, 60, 1], 25, "%", 0.01], ["min_top_above_breast_height", "Height above breast height", [0, 5, 0.1], 1, "m"], ["stem_check_top", "Check trunk up to", [1.8, 5, 0.1], 2.5, "m"], ["crown_slice_dominance", "Crown starts below", [0, 100, 1], 35, "%", 0.01], ["min_dbh", "Smallest DBH", [0, 50, 1], 0, "cm", 0.01], ["reject_roof_posts", "Reject posts under roofs", null, true], ["pole_action", "Bare poles", { flag: "Flag", reject: "Reject", off: "Ignore" }, "flag"], ["short_action", "Short, thick objects", { flag: "Flag", reject: "Reject", off: "Ignore" }, "flag"]]],
+  ["Fit the trunk", "fit", [["breast_height", "Breast height", [0.8, 2, 0.01], 1.3, "m"], ["band_half_width", "Band half width", [0.05, 0.6, 0.01], 0.25, "m"], ["min_band_points", "Minimum band points", [10, 300, 5], 30], ["inlier_tolerance", "Inlier tolerance", [0.5, 8, 0.1], 2, "cm", 0.01], ["kernel_scale", "Outlier kernel", [0.5, 12, 0.1], 3, "cm", 0.01], ["ransac_iterations", "Circle guesses", [50, 6000, 50], 2000], ["min_radius", "Smallest radius", [1, 20, 0.5], 2.5, "cm", 0.01], ["max_radius", "Largest radius", [15, 150, 1], 75, "cm", 0.01], ["max_tilt_deg", "Maximum lean", [5, 45, 0.5], 22.5, "°"], ["split_stems", "Split merged stems", null, true], ["stem_gap", "Gap between stems", [2, 60, 1], 15, "cm", 0.01], ["trunk_ground_ring", "Breast height from ground around trunk", null, true], ["correct_ground_offset", "Correct larger ground steps", null, false], ["ground_check_tolerance", "Ground step allowed", [0, 1, 0.01], 0.5, "m"], ["complete_partial_stems", "Complete partly seen stems", null, false], ["full_height_taper", "Fit the whole slice (airborne)", null, false]]],
+  ["Is it a trunk?", "fit", [["reject_non_stems", "Trunk checks", null, true], ["min_stem_dominance", "Points on the trunk surface", [0, 100, 1], 50, "%", 0.01], ["min_stem_continuity", "Continuous over height", [0, 100, 1], 80, "%", 0.01], ["max_interior_fraction", "Points allowed inside", [0, 100, 1], 20, "%", 0.01], ["min_surface_density", "Surface density", [0, 2000, 10], 600, "/m²"], ["adaptive_surface_density", "Adapt density to distance", null, false], ["min_trunk_inlier_ratio", "Band points on the circle", [0, 100, 1], 20, "%", 0.01], ["min_fit_arc_coverage", "Circle seen, at least", [0, 60, 1], 25, "%", 0.01], ["min_top_above_breast_height", "Height above breast height", [0, 5, 0.1], 1, "m"], ["stem_check_top", "Check trunk up to", [1.8, 5, 0.1], 2.5, "m"], ["crown_slice_dominance", "Crown starts below", [0, 100, 1], 35, "%", 0.01], ["min_dbh", "Smallest DBH", [0, 50, 1], 0, "cm", 0.01], ["reject_posts", "Reject lamp and sign posts", null, true], ["post_max_dbh", "Posts are thinner than", [0, 40, 1], 20, "cm", 0.01], ["reject_walls", "Reject pieces of walls", null, true], ["reject_roof_posts", "Reject posts under roofs", null, true], ["pole_action", "Bare poles", { flag: "Flag", reject: "Reject", off: "Ignore" }, "flag"], ["short_action", "Short, thick objects", { flag: "Flag", reject: "Reject", off: "Ignore" }, "flag"]]],
   ["Warnings and interval", "fit", [["confidence", "Confidence level", [50, 99, 1], 95, "%", 0.01], ["model_sd", "Systematic uncertainty", [0, 5, 0.1], 0.5, "cm", 0.01], ["ovality_sd", "Trunk ovality", [0, 15, 0.5], 3, "%", 0.01], ["dbh_offset", "DBH offset", [-2, 2, 0.1], 0, "cm", 0.01], ["min_arc_coverage", "Warn below circle seen", [0, 100, 1], 60, "%", 0.01], ["min_inlier_ratio", "Warn below band points on circle", [0, 100, 1], 30, "%", 0.01]]],
 ];
 const PRESET = {
   default: ["Vehicle (default)", {}], backpack: ["Backpack", { complete_partial_stems: true, min_surface_density: 300 }],
-  ground: ["Corrected ground at trunks", { correct_ground_offset: true, ground_check_tolerance: 0.05 }],
   sparse: ["Sparse scan", { complete_partial_stems: true, min_surface_density: 150, adaptive_surface_density: true }], strict: ["Strict: fewer false trunks", { min_stem_dominance: 65, max_interior_fraction: 10, min_trunk_inlier_ratio: 35, min_dbh: 12, pole_action: "reject", short_action: "reject" }],
   air: ["Airborne, relaxed", { full_height_taper: true, min_surface_density: 40, reject_non_stems: false, max_tilt_deg: 30, max_radius: 90 }],
 };
@@ -3444,13 +3501,51 @@ function control(k) {
 }
 const btn = (text, f) => { const b = document.createElement("button"); b.textContent = text; b.onclick = f; return b; };
 function yaml() { const d = detParams(), out = ["# From simulation/index.html. Use with: fip inventory cloud.laz -c this_file.yaml"]; for (const s of ["ground", "segment", "fit"]) { const L = detKeys.filter((k) => SPEC[k].sec === s && P[k] !== DEF[k]).map((k) => `  ${k}: ${d[s][k]}`); if (s === "fit" && d.fit.max_band_half_width !== 0.75) L.push(`  max_band_half_width: ${d.fit.max_band_half_width}`); if (L.length) out.push(s + ":", ...L); } return out.length > 1 ? out.join("\n") + "\n" : out[0] + "\n# All detection settings are at their defaults.\n{}\n"; }
+// A profile file is what the main program saves: only settings that differ from its defaults, in its
+// units. Breast height, confidence and calibration belong to the organisation, not to a site.
+const NOT_IN_PROFILE = ["breast_height", "confidence", "model_sd", "dbh_offset"];
+let profName = "", profMsg = "";
+const NICE = { forest: "forest", park: "park", city: "city" };
+function profileDoc(name) {
+  const d = detParams(), doc = { name, summary: "", saved: new Date().toISOString().slice(0, 10), source: "simulation", ground: {}, segment: {}, fit: {} };
+  for (const k of detKeys) if (P[k] !== DEF[k] && !NOT_IN_PROFILE.includes(k)) doc[SPEC[k].sec][k] = d[SPEC[k].sec][k];
+  const m = result && finalDone ? result.records.filter((r) => r.truth && r.status !== "failed").length : 0;
+  doc.summary = `Tuned in the rover simulation (${NICE[area]}${m ? `: ${m} of ${world.truth.length} trees found, ${result.records.filter((r) => !r.truth && r.status !== "failed").length} false trunks` : ""}).`;
+  return doc;
+}
+function exportProfile() {
+  const name = (profName || `Simulation ${NICE[area]}`).trim(), doc = profileDoc(name), text = JSON.stringify(doc, null, 1), n = ["ground", "segment", "fit"].reduce((a, s) => a + Object.keys(doc[s]).length, 0), left = NOT_IN_PROFILE.filter((k) => P[k] !== DEF[k]).map((k) => SPEC[k].label.toLowerCase());
+  profMsg = `Saved ${n} changed setting${n === 1 ? "" : "s"}. In the main program, open “Import a profile” in the sidebar.` + (left.length ? ` Not included, set there yourself: ${left.join(", ")}.` : "");
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type: "application/json" })); a.download = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") + ".json"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  $("profMsg").textContent = profMsg; return text;
+}
+function importProfile(text) {
+  let doc; try { doc = JSON.parse(text); } catch { doc = null; }
+  if (!doc || typeof doc !== "object" || !["ground", "segment", "fit"].some((s) => doc[s] && typeof doc[s] === "object")) { profMsg = "This is not a settings profile."; $("profMsg").textContent = profMsg; return; }
+  for (const k of detKeys) if (!NOT_IN_PROFILE.includes(k)) P[k] = DEF[k];
+  const skipped = []; let n = 0;
+  for (const s of ["ground", "segment", "fit"]) for (const [k, v] of Object.entries(doc[s] || {})) {
+    const q = SPEC[k], val = typeof v === "number" && q ? +(v / q.f).toFixed(4) : v;
+    if (!q || q.sec !== s || typeof val !== typeof DEF[k] || (Array.isArray(q.t) && (val < q.t[0] || val > q.t[1])) || (q.t && !Array.isArray(q.t) && !(val in q.t))) { if (k !== "max_band_half_width") skipped.push(k); continue; }
+    P[k] = val; n++;
+  }
+  profName = String(doc.name || ""); profMsg = `Loaded ${n} setting${n === 1 ? "" : "s"}.` + (skipped.length ? ` Not available here: ${skipped.join(", ")}.` : "");
+  store.set(); buildSetup(); if (hold) stopTour(); detect(); drawMarks();
+}
+function profileBox() {
+  const d = document.createElement("div"), h = document.createElement("h2"), p = document.createElement("p"), n = document.createElement("input"), r = document.createElement("div"), f = document.createElement("input"), m = document.createElement("p");
+  h.textContent = "Settings profile"; p.textContent = "Save the detection settings for this environment, then import the file in the main program."; n.type = "text"; n.id = "profName"; n.setAttribute("aria-label", "Profile name"); n.placeholder = `Simulation ${NICE[area]}`; n.value = profName; n.maxLength = 60; n.oninput = () => (profName = n.value);
+  f.type = "file"; f.id = "profFile"; f.accept = ".json,application/json"; f.hidden = true; f.onchange = async () => { if (f.files[0]) importProfile(await f.files[0].text()); };
+  m.id = "profMsg"; m.setAttribute("role", "status"); m.textContent = profMsg; r.className = "row"; if (!embedded) r.append(btn("Export profile", exportProfile)); r.append(btn("Import profile", () => f.click()), f); p.className = "note"; m.className = "note"; d.append(h, p, n, r, m); return d;
+}
 function buildSetup() {
   const el = $("setup"), open = new Set([...el.querySelectorAll("details[open]")].map((d) => d.dataset.k)); if (!open.size && !el.children.length) open.add("Fit the trunk"); el.textContent = "";
   const sec = (title, node) => { const d = document.createElement("details"), s = document.createElement("summary"); d.dataset.k = title; d.open = open.has(title); s.textContent = title; d.append(s, node); return d; }, body = (rows) => { const b = document.createElement("div"); for (const r of rows) b.append(control(r[0])); return b; };
   const h = document.createElement("h2"); h.textContent = "Detection"; const p = document.createElement("p"); p.textContent = "Same settings as your program. Changes apply to the current scan right away; orange means changed."; el.append(h, p);
   const pr = document.createElement("label"); pr.className = "ctl"; pr.append("Preset"); const ps = document.createElement("select"); ps.id = "preset"; ps.add(new Option("Custom", "")); for (const [k, v] of Object.entries(PRESET)) ps.add(new Option(v[0], k)); ps.value = Object.keys(PRESET).find((q) => detKeys.every((k) => P[k] === (PRESET[q][1][k] ?? DEF[k]))) || ""; ps.onchange = () => { if (!ps.value) return; for (const k of detKeys) P[k] = PRESET[ps.value][1][k] ?? DEF[k]; store.set(); buildSetup(); if (hold) stopTour(); detect(); }; pr.append(ps); el.append(pr);
   for (const [t, , rows] of D) el.append(sec(t, body(rows)));
-  const r = document.createElement("div"); r.className = "row"; r.append(btn("Reset detection", () => { for (const k of detKeys) P[k] = DEF[k]; store.set(); buildSetup(); detect(); }), btn("Copy settings", async (e) => { const b = e.target; try { await navigator.clipboard.writeText(yaml()); b.textContent = "Copied"; } catch { b.textContent = "Copy blocked"; } setTimeout(() => (b.textContent = "Copy settings"), 1600); })); if (!embedded) r.append(btn("Save point cloud", savePly)); el.append(r);
+  const r = document.createElement("div"); r.className = "row"; r.append(btn("Reset detection", () => { for (const k of detKeys) P[k] = DEF[k]; store.set(); buildSetup(); detect(); }), btn("Copy as YAML", async (e) => { const b = e.target; try { await navigator.clipboard.writeText(yaml()); b.textContent = "Copied"; } catch { b.textContent = "Copy blocked"; } setTimeout(() => (b.textContent = "Copy as YAML"), 1600); })); if (!embedded) r.append(btn("Save point cloud", savePly)); el.append(r);
+  el.append(profileBox());
   const h2 = document.createElement("h2"); h2.textContent = "World and vehicles"; el.append(h2);
   for (const [t, k, rows] of G) { const b = body(rows); if (k === "scene") for (const [q, s] of Object.entries(SPECIES)) if (AREAS[area].mix[q]) { const l = document.createElement("label"), i = document.createElement("input"); l.className = "ctl"; i.type = "checkbox"; i.id = "sp-" + q; i.checked = species[q]; i.oninput = () => { species[q] = i.checked; later(rebuild, 500); }; l.append(s.name, i); b.append(l); } el.append(sec(t, b)); }
   const r2 = document.createElement("div"); r2.className = "row"; r2.append(btn("Reset world and vehicles", () => { for (const [, , rows] of G) for (const q of rows) P[q[0]] = DEF[q[0]]; for (const k in species) species[k] = true; store.set(); buildSetup(); rebuild(); })); el.append(r2);
@@ -3485,7 +3580,7 @@ function frame(now) {
   else if (result && !busy && $("msg").textContent.startsWith("Scan complete")) say(`Finished. ${(total / 1e6).toFixed(2)} million points.`);
   renderer.render(scene, cam); clearRanges();
 }
-window.sim = { P, get world() { return world; }, get cam() { return cam; }, get result() { return result; }, get state() { return { total, rs, len: pathR?.len, ds, dlen: pathD?.len, finalDone, busy, flight, ready, count, tris: renderer.info.render.triangles, t }; }, goArea, setCam, detect, restart, detParams, yaml, cloud: () => pp.slice(0, 3 * shown), set look(k) { look = k; applyLook(); }, fly };
+window.sim = { P, get world() { return world; }, get cam() { return cam; }, get result() { return result; }, get state() { return { total, rs, len: pathR?.len, ds, dlen: pathD?.len, finalDone, busy, flight, ready, count, tris: renderer.info.render.triangles, t }; }, goArea, setCam, detect, restart, detParams, yaml, profileDoc, exportProfile, importProfile, cloud: () => pp.slice(0, 3 * shown), set look(k) { look = k; applyLook(); }, fly };
 buildSetup(); score(); rebuild(); requestAnimationFrame(frame);
 
 }

@@ -15,7 +15,7 @@ const DEFAULTS = {
     min_stem_continuity: 0.8, max_interior_fraction: 0.2, stem_check_top: 2.5, crown_slice_dominance: 0.35,
     min_top_above_breast_height: 1.0, min_dbh: 0, min_surface_density: 600, adaptive_surface_density: false,
     min_trunk_inlier_ratio: 0.2, min_fit_arc_coverage: 0.25, one_sided_arc: 0.45, min_one_sided_inlier_ratio: 0.35,
-    reject_roof_posts: true, ground_check_tolerance: 0.5, correct_ground_offset: false, detect_root_flare: true, pole_action: "flag", pole_min_top: 4.0,
+    reject_roof_posts: true, ground_check_tolerance: 0.5, correct_ground_offset: false, trunk_ground_ring: true, reject_posts: true, post_max_dbh: 0.2, reject_walls: true, detect_root_flare: true, pole_action: "flag", pole_min_top: 4.0,
     short_action: "flag", short_max_top: 3.6, short_min_dbh: 0.3, flag_max_crown_share: 0.2, roof_layer_fraction: 0.2,
     roof_min_span: 0.3, complete_target_coverage: 0.85, max_relative_ci_width: 0.25, min_inlier_ratio: 0.3,
     split_stems: true, stem_gap: 0.15, seed: 0,
@@ -302,22 +302,31 @@ function groundOffset(gm, x, y, gz) {
   let id = gm.kd.ball([x, y], 3);
   if (id.length < 20) return NaN;
   if (id.length > 4000) { const s = id.length / 4000; id = Array.from({ length: 4000 }, (_, i) => id[Math.floor(i * s)]); }
+  return gz - planeAt(gm.G, id, x, y);
+}
+
+// ground level at a trunk from the ring 0.3-1 m outside it (inventory.ring_ground_level)
+function ringGround(gm, x, y, radius) {
+  for (const width of [1, 1.5]) {
+    let id = gm.kd.ball([x, y], radius + width).sort((a, b) => a - b).filter((i) => Math.hypot(gm.G[3 * i] - x, gm.G[3 * i + 1] - y) > radius + 0.3);
+    const sides = new Set(id.map((i) => (Math.floor(Math.atan2(gm.G[3 * i + 1] - y, gm.G[3 * i] - x) / (Math.PI / 4)) + 8) % 8));
+    if (id.length < 30 || sides.size < 5) continue;
+    if (id.length > 4000) { const m = id.length; id = Array.from({ length: 4000 }, (_, i) => id[Math.floor(i * (m - 1) / 3999)]); }
+    return planeAt(gm.G, id, x, y);
+  }
+  return NaN;
+}
+function planeAt(G, id, x, y) { // L1 plane through the points, evaluated at x, y
   const w = new Float64Array(id.length).fill(1);
-  let c = [0, 0, gz];
+  let c = null;
   for (let it = 0; it < 5; it++) {
     const A = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], b = [0, 0, 0];
-    id.forEach((i, j) => {
-      const v = [gm.G[3 * i] - x, gm.G[3 * i + 1] - y, 1], ww = w[j] * w[j];
-      for (let r = 0; r < 3; r++) { b[r] += ww * v[r] * gm.G[3 * i + 2]; for (let s = 0; s < 3; s++) A[r][s] += ww * v[r] * v[s]; }
-    });
+    id.forEach((i, j) => { const v = [G[3 * i] - x, G[3 * i + 1] - y, 1], ww = w[j] * w[j]; for (let r = 0; r < 3; r++) { b[r] += ww * v[r] * G[3 * i + 2]; for (let s = 0; s < 3; s++) A[r][s] += ww * v[r] * v[s]; } });
     c = solve(A, b);
     if (!c) return NaN;
-    id.forEach((i, j) => {
-      const e = Math.abs(gm.G[3 * i + 2] - c[0] * (gm.G[3 * i] - x) - c[1] * (gm.G[3 * i + 1] - y) - c[2]);
-      w[j] = 1 / Math.sqrt(Math.max(e, 0.02));
-    });
+    id.forEach((i, j) => { w[j] = 1 / Math.sqrt(Math.max(Math.abs(G[3 * i + 2] - c[0] * (G[3 * i] - x) - c[1] * (G[3 * i + 1] - y) - c[2]), 0.02)); });
   }
-  return gz - c[2];
+  return c[2];
 }
 
 // ------------------------------------------------------------------ Quickshift++ (cpp/quickshift)
@@ -812,6 +821,39 @@ class Overhead {
     return [col.length >= 20 ? percentile(col, 99) : NaN, crown / Math.max(1, crown + col.length)];
   }
 }
+Overhead.prototype.post = function (x, y, radius) { // OverheadIndex.bare_post
+  const p = this.p, r = Math.max(radius, 0.05), core = [], shell = [], ring = [], far = [];
+  for (const i of this.kd.ball([x, y], 4)) {
+    const d = Math.hypot(p[3 * i] - x, p[3 * i + 1] - y), z = p[3 * i + 2];
+    if (d < r + 0.15) { if (z > 1.5) core.push(z); } else if (d < r + 0.7) { shell.push(z); ring.push([z, Math.floor(Math.atan2(p[3 * i + 1] - y, p[3 * i] - x) / (Math.PI / 4)) & 7]); }
+    if (d >= 1) far.push(z);
+  }
+  if (core.length < 20) return null;
+  core.sort((a, b) => a - b);
+  let top = core[core.length - 1];
+  for (let i = 1; i < core.length; i++) if (core[i] - core[i - 1] > 0.5) { top = core[i - 1]; break; }
+  const n = Math.max(0, Math.ceil((top - 2.8) / 0.2 - 1e-9));
+  const slices = (L) => Array.from({ length: n }, (_, k) => { const h = 1.8 + 0.2 * k; return L.filter((z) => z >= h && z < h + 0.2).length; });
+  const enough = n ? Math.max(1, 0.2 * percentile(slices(core), 50)) : 1, a = slices(shell).filter((v) => v >= enough).length; // stray points are not branches
+  const side = new Int32Array(8); for (const [z, k] of ring) if (z >= top - 2.5 && z < top - 1) side[k]++;
+  const sides = side.filter((v) => v >= 3).length; // a tree's own crown wraps it; a neighbour's reaches a lamp from one side
+  const dens = (lo, hi) => core.filter((z) => z > lo && z <= hi).length / (hi - lo);
+  const attached = n ? a / n : 1, end = dens(top - 0.8, top - 0.1) / Math.max(1, dens(1.6, Math.max(2, top - 0.8))), seen = far.filter((z) => z > top + 0.5).length;
+  return { top, is: top >= 2.8 && top <= 15 && attached <= 0.55 && end >= 0.5 && seen >= 100 && sides < 6 };
+};
+Overhead.prototype.wall = function (x, y, radius) { // OverheadIndex.wall
+  const p = this.p, id = this.kd.ball([x, y], 1.5).filter((i) => p[3 * i + 2] < 3.5), n = id.length;
+  if (n < 60) return [0, 0];
+  const m = Math.floor((radius + 0.08) / 0.02), dx = id.map((i) => p[3 * i] - x), dy = id.map((i) => p[3 * i + 1] - y);
+  let best = 0, cells = 0;
+  for (let k = 0; k < 90; k++) {
+    const a = Math.PI * k / 90, c = Math.cos(a), s = Math.sin(a), N = new Int32Array(2 * m + 1), e = dx.map((v, i) => v * c + dy[i] * s);
+    for (const v of e) for (let j = Math.max(0, Math.ceil((v - 0.03) / 0.02) + m); j <= Math.min(2 * m, Math.floor((v + 0.03) / 0.02) + m); j++) N[j]++;
+    let q = 0; for (let j = 1; j <= 2 * m; j++) if (N[j] > N[q]) q = j;
+    if (N[q] > best) { best = N[q]; const S = new Set(); e.forEach((v, i) => { if (Math.abs(v - (q - m) * 0.02) < 0.03) S.add(Math.floor((dy[i] * c - dx[i] * s) / 0.1)); }); cells = S.size; }
+  }
+  return [best / n, cells * 0.1];
+};
 function columnCheck(top, share, dbh, f) {
   if (!Number.isFinite(top) || !Number.isFinite(share) || share >= f.flag_max_crown_share) return ["", ""];
   if (top >= f.pole_min_top) return ["pole", `bare column to ${top.toFixed(1)} m with almost nothing around it (${pct(share)}): a pole or a dead snag? (or a tall trunk whose crown is above the scanner's view)`];
@@ -851,29 +893,44 @@ class Detector {
     let trees = seg.trees, parent = new Map();
     if (f.split_stems) ({ trees, parent } = splitMultiStem(trees, f));
     let recs = [];
-    for (const [id, pts] of [...trees].sort((a, b) => a[0] - b[0])) {
-      let s = null, reason = "";
-      try { s = fitStem(pts, f, id); } catch (x) { if (!(x instanceof FitError)) throw x; reason = x.message; }
+    const tryFit = (q, id) => { try { return [fitStem(q, f, id), ""]; } catch (e) { if (!(e instanceof FitError)) throw e; return [null, e.message]; } };
+    for (let [id, pts] of [...trees].sort((a, b) => a[0] - b[0])) {
+      let [s, reason] = tryFit(pts, id), lift = 0;
+      const first = s && [s.x, s.y, s.radius]; // overhead checks use the first fit, as in Python
+      if (s && f.trunk_ground_ring) { // heights above the ground around the trunk, not above its root flare
+        const o = gr.m.idw(s.x, s.y) - ringGround(gr.m, s.x, s.y, s.radius);
+        if (Math.abs(o) > 0.005 && Math.abs(o) <= 0.5) {
+          const q = pts.slice(); for (let i = 2; i < q.length; i += 3) q[i] += o;
+          const [c] = tryFit(q, id);
+          if (c) { s = c; pts = q; lift = o; }
+        }
+      }
       const band = bandOf(pts, f), ref = band.length ? band : pts, m = ref.length / 3;
       let x = median(Array.from({ length: m }, (_, i) => ref[3 * i])), y = median(Array.from({ length: m }, (_, i) => ref[3 * i + 1]));
       if (s) { x = s.x; y = s.y; }
       if (s && f.reject_non_stems) {
-        const rc = f.reject_roof_posts ? over.roof(x, y, s.radius, f.breast_height + 0.5, id) : null;
+        const rc = f.reject_roof_posts ? over.roof(...first, f.breast_height + 0.5, id) : null;
         if (rc && rc.layer >= f.roof_layer_fraction && rc.span >= f.roof_min_span) { reason = `under a roof: ${pct(rc.layer)} of the material around ${rc.height.toFixed(1)} m above it lies on one smooth plane (a post of a shed, carport or pole barn?)`; s = null; }
+        const post = s && f.reject_posts && s.dbh < f.post_max_dbh ? over.post(x, y, s.radius) : null;
+        if (post && post.is) { reason = `a post, not a trunk: a bare shaft that ends abruptly at ${post.top.toFixed(1)} m (lamp, sign or signal post?)`; s = null; }
+        if (s && f.reject_walls && s.coverage < 0.5) {
+          const [share, len] = over.wall(x, y, s.radius);
+          if (share >= 0.35 && len >= 1.1) { reason = `part of a wall: ${pct(share)} of the material around it lies on one vertical plane at least ${len.toFixed(1)} m long`; s = null; }
+        }
         if (s && f.reject_roof_posts) {
-          const [kind, msg] = columnCheck(...over.column(x, y, s.radius), s.dbh, f), act = kind === "pole" ? f.pole_action : kind === "short" ? f.short_action : "off";
+          const [kind, msg] = columnCheck(...over.column(...first), s.dbh, f), act = kind === "pole" ? f.pole_action : kind === "short" ? f.short_action : "off";
           if (act === "reject") { reason = "rejected: " + msg; s = null; } else if (act === "flag") s.warnings.push(msg);
         }
       }
-      if (!s && parent.has(id) && parent.get(id) !== id) continue; // a branch fragment split off a cluster
-      let gz = gr.m.idw(x, y);
+      if (!s && !/^(a post|part of a wall)/.test(reason) && parent.has(id) && parent.get(id) !== id) continue; // a branch fragment split off a cluster; posts and walls stay listed
+      let gz = gr.m.idw(x, y) - lift;
       if (s && f.ground_check_tolerance > 0) {
         const o = groundOffset(gr.m, x, y, gz);
         if (Math.abs(o) > f.ground_check_tolerance) {
           let c = null;
           if (f.correct_ground_offset) { // fit again with heights above the plane through the ground within 3 m
             const q = pts.slice(); for (let i = 2; i < q.length; i += 3) q[i] += o;
-            try { c = fitStem(q, f, id); } catch (e) { if (!(e instanceof FitError)) throw e; }
+            [c] = tryFit(q, id);
           }
           if (c) { s = c; gz -= o; x = s.x; y = s.y; s.notes.push(`ground corrected by ${(-o).toFixed(2)} m to local 3 m plane`); }
           else s.warnings.push(`ground under this stem is ${Math.abs(o).toFixed(1)} m ${o < 0 ? "below" : "above"} the ground around it`);

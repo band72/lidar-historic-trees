@@ -40,6 +40,35 @@ class RoofCheck:
         return self.layer_fraction >= min_fraction and self.span >= min_span
 
 
+@dataclass(frozen=True)
+class PostCheck:
+    """What the column over a stem looks like (see ``OverheadIndex.bare_post``)."""
+
+    #: height of the first break in the column (m)
+    top: float
+    #: share of the shaft's 20 cm slices with branches or leaves within 0.7 m of it: at least a
+    #: fifth as many points as the shaft itself
+    attached: float
+    #: points per metre just below the top, relative to the shaft: 1 = ends abruptly; a trunk
+    #: fades out in its crown (0.02-0.16 for simulated pines, 1.1-2.4 for lamp posts)
+    end_density: float
+    #: points around it more than 0.5 m above its top: the scanner did see that high
+    seen_above: int
+    #: how many of 8 directions around the shaft have leaves or branches 1-2.5 m below its top: a
+    #: tree's own crown wraps it, a neighbour's reaches a lamp from one side
+    crown_sides: int = 0
+
+    def is_post(self) -> bool:
+        """A bare shaft that ends abruptly, where the scanner could have seen more."""
+        return (
+            2.8 <= self.top <= 15.0
+            and self.attached <= 0.55
+            and self.end_density >= 0.5
+            and self.seen_above >= 100
+            and self.crown_sides < 6
+        )
+
+
 class OverheadIndex:
     """Height-normalized points between ``z_min`` and ``z_max``, thinned, indexed in XY."""
 
@@ -155,3 +184,69 @@ class OverheadIndex:
         col, crown = d < r + 0.3, d >= r + 0.5
         top = float(np.percentile(q[col, 2], 99)) if col.sum() >= 20 else nan
         return top, float(crown.sum() / max(1, crown.sum() + col.sum()))
+
+    def bare_post(self, x: float, y: float, radius: float) -> PostCheck | None:
+        """
+        How the column over a stem goes up and ends. Unlike :meth:`column_profile`, only what
+        touches the shaft counts, so a lamp post between street trees is not given their
+        crowns. None when too little of the column is seen.
+        """
+        if self.tree is None:
+            return None
+        q = self.points[np.sort(np.asarray(self.tree.query_ball_point([x, y], 4.0), dtype=np.int64))]
+        d, z = np.hypot(q[:, 0] - x, q[:, 1] - y), q[:, 2]
+        r = max(radius, 0.05)
+        core = z[(d < r + 0.15) & (z > 1.5)]
+        if len(core) < 20:
+            return None
+        zs = np.sort(core)
+        gaps = np.flatnonzero(np.diff(zs) > 0.5)
+        top = float(zs[gaps[0]] if len(gaps) else zs[-1])
+        near = (d >= r + 0.15) & (d < r + 0.7)
+        shell = z[near]
+        # the last metre is left out: lamps and signs sit there
+        n_slices = max(0, int(np.ceil((top - 1.0 - 1.8) / 0.2 - 1e-9)))
+        lows = 1.8 + 0.2 * np.arange(n_slices)
+        # a few stray points are not branches: a lamp in the outer leaves of a crown has 2-3 per
+        # slice next to a shaft of ~23
+        beside = [float(np.sum((shell >= h) & (shell < h + 0.2))) for h in lows]
+        shaft = [float(np.sum((core >= h) & (core < h + 0.2))) for h in lows]
+        enough = max(1.0, 0.2 * float(np.median(shaft))) if n_slices else 1.0
+        attached = float(np.mean([n >= enough for n in beside])) if n_slices else 1.0
+
+        def density(lo: float, hi: float) -> float:
+            return float(np.sum((core > lo) & (core <= hi)) / (hi - lo))
+
+        end = density(top - 0.8, top - 0.1) / max(1.0, density(1.6, max(2.0, top - 0.8)))
+        seen = int(np.sum((d >= 1.0) & (z > top + 0.5)))
+        wrap = near & (z >= top - 2.5) & (z < top - 1.0)
+        side = np.floor(np.arctan2(q[wrap, 1] - y, q[wrap, 0] - x) / (np.pi / 4)).astype(int) % 8
+        sides = int(np.sum(np.bincount(side, minlength=8) >= 3))
+        return PostCheck(top, attached, end, seen, sides)
+
+    def wall(self, x: float, y: float, radius: float) -> tuple[float, float]:
+        """
+        (share, length) of the best vertical plane through a stem's surface: the share of the
+        material within 1.5 m and 1.5-3.5 m high that lies within 3 cm of it, and its length
+        (m). A corner or a strip of a house wall fits a big circle seen from one side.
+        """
+        if self.tree is None:
+            return 0.0, 0.0
+        q = self.points[np.sort(np.asarray(self.tree.query_ball_point([x, y], 1.5), dtype=np.int64))]
+        q = q[q[:, 2] < 3.5]
+        if len(q) < 60:
+            return 0.0, 0.0
+        dx, dy = q[:, 0] - x, q[:, 1] - y
+        reach = radius + 0.08
+        offsets = np.arange(-int(reach / 0.02), int(reach / 0.02) + 1) * 0.02
+        best, cells = 0, 0
+        for k in range(90):  # every 2 degrees: the same result on every run
+            a = np.pi * k / 90
+            e = np.sort(dx * np.cos(a) + dy * np.sin(a))
+            n = np.searchsorted(e, offsets + 0.03) - np.searchsorted(e, offsets - 0.03)
+            i = int(np.argmax(n))
+            if n[i] > best:
+                on = np.abs(dx * np.cos(a) + dy * np.sin(a) - offsets[i]) < 0.03
+                along = dy[on] * np.cos(a) - dx[on] * np.sin(a)
+                best, cells = int(n[i]), len(np.unique(np.floor(along / 0.1)))
+        return best / len(q), cells * 0.1

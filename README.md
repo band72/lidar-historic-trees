@@ -7,10 +7,8 @@
     <a href="https://github.com/band72/lidar-historic-trees/actions/workflows/ci.yml"><img src="https://github.com/band72/lidar-historic-trees/actions/workflows/ci.yml/badge.svg" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square" /></a>
   </p>
-  <img src="doc/motivation.png" width="600"/>
-  <br/>
-  <img src="docs/lidar_historic_trees_sim_v5.gif" width="600" alt="LiDAR Historic Trees 3D Simulation"/>
-  <p><a href="docs/lidar_historic_trees_sim_v5.html">Open interactive 3D LiDAR &amp; Historic Trees HTML simulation</a></p>
+  <a href="simulation/README.md"><img src="simulation/preview.webp" width="800" alt="Animation of the simulation: a rover and a drone scan a forest, a park and a city street, and the trunks found are labelled with their diameters"/></a>
+  <p>The <a href="simulation/README.md">browser simulation</a>: a rover and a drone scan a forest, a park and a city street, and the same algorithm finds the trunks. Download <a href="simulation/index.html">simulation/index.html</a> and open it in a browser to run it.</p>
 </div>
 
 LiDAR Tree Inventory turns a point cloud of a forest plot into a tree list. For every tree it reports:
@@ -39,6 +37,54 @@ fip inventory /data/plot.laz -o results    # your own data: a LAS/LAZ file in a 
 
 Open `results/trees.csv` in a spreadsheet, or `results/trees.dxf` in a CAD program. For real plots, follow the [recommended workflow](docs/quick-start.md#recommended-workflow).
 
+## What is implemented
+
+| Step | What the program does |
+|---|---|
+| Read | PLY, PCD, LAS/LAZ, text, NumPy and ROS bags; metres and feet; large LAS/LAZ files in overlapping tiles |
+| Ground | Cloth simulation filter or the file's own ground class, then heights above the terrain |
+| Find trees | Quickshift++ clustering of the slice 1–4 m above ground; merged stems are split |
+| Measure | Robust circle and leaning-cylinder fit at breast height, 1.3 m above the ground around the trunk |
+| Check | Shrubs, foliage, lamp and sign posts, pieces of walls, and posts under roofs are rejected with a reason; possible poles and doubtful fits are flagged for review |
+| Uncertainty | Confidence interval for every DBH, wider for stems seen from one side; `fip calibrate` compares with tape measurements |
+| Review | Web app with map, side views, exclusions, additions, and undo of a rejection ("This is a tree") |
+| Export | CSV, DXF, GeoJSON, segmented LAS/LAZ, and `run.json` with every setting used |
+| Profiles | Built-in site and scanner profiles; your own can be saved, exported and imported, in the app and on the command line |
+| Simulation | Rover and drone in a 3D forest, park and city, to tune the settings and export them as a profile |
+| Extend | Plugins for readers, exporters and per-tree metrics |
+
+**What has been checked.** The tree checks and the defaults were developed on one real vehicle drive in north Florida (11 minutes, six segments) and on synthetic and simulated scans with known diameters. **There are no tape measurements of real trees yet**, so the accuracy on real trunks is not established: measure some trees by hand and use [calibration](docs/calibration.md) before relying on the DBH values. The airborne mode is experimental.
+
+## Tune the settings in a simulation
+
+<img src="simulation/preview.jpg" width="800" alt="The simulation: a drone scans a forest canopy; settings on the left, the trunks found on the right"/>
+
+[`simulation/index.html`](simulation/index.html) is a 3D scene in one file: download it and double-click it, no installation or internet needed. A rover and a drone scan a forest, a park and a city street by themselves, and a JavaScript version of this program's trunk detection runs on their points. Because the true trunks are known, you see at once what a setting does: trees found, false trunks and the DBH error.
+
+1. Choose an area close to yours, and adjust the trees, the rover, the drone and the scanner.
+2. Move the **Detection** sliders until the result is good. They are the settings of this program.
+3. Give the profile a name and press **Export profile**.
+4. In the web app, open **Import a profile** in the sidebar and choose the file. It is applied at once and stays in the *Site profile* list. On the command line, use the file directly:
+
+```bash
+fip inventory /data/plot.laz -o results --profile old-park-oaks.json
+```
+
+A profile tuned in the simulation is a starting point: check it on a real scan of the site. Details: [Rover simulation](simulation/README.md).
+
+## Telling trees from other things
+
+Street scenes and farmyards are full of things that look like trunks. The program rejects them with a reason, and every check can be switched off:
+
+| Object | How it is recognised | Setting |
+|---|---|---|
+| Lamp, sign and signal posts | A bare shaft under 20 cm that ends abruptly although the scanner saw higher around it; a trunk fades out in its crown | `fit.reject_posts` |
+| Pieces of house walls | Seen from one side, on a flat vertical plane at least 1.1 m long | `fit.reject_walls` |
+| Posts of sheds and carports | The material above lies on one smooth roof plane | `fit.reject_roof_posts` |
+| Shrubs, scatter, foliage | Too few points on a hollow, continuous trunk surface | `fit.reject_non_stems` |
+
+Thicker bare columns are flagged for review instead, because a palm or a tall pine can look the same. Breast height is measured from the ground 0.3 to 1 m around the trunk (`fit.trunk_ground_ring`), because points on the root flare lift the ground directly under it.
+
 ## Documentation
 
 | Page | What is in it |
@@ -57,7 +103,7 @@ Open `results/trees.csv` in a spreadsheet, or `results/trees.dxf` in a CAD progr
 | [Development and roadmap](docs/development.md) | Tests, CI, releases, project layout, roadmap |
 | [Real-data findings](docs/real_data/README.md) | Results, images and the to-do list from a real 11-minute drive |
 | [Partly visible stems](docs/partly_visible_stems.md) | Simulations behind the one-sided-stem handling, with settings and limits |
-| [Rover simulation](simulation/README.md) | A rover and a drone scan a 3D forest, park and city in the browser; tune the detection settings with sliders |
+| [Rover simulation](simulation/README.md) | Controls, exporting a settings profile, and how the simulation relates to the program |
 | [Roadmap](TODO.md) | What is done and what is open |
 
 

@@ -24,7 +24,7 @@ from __future__ import annotations
 import json
 import os
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 DEFAULT = "Default"
@@ -222,24 +222,69 @@ def _norm(s: str) -> str:
     return "".join(ch for ch in s.lower() if ch.isalnum())
 
 
+def parse_profile(text: str, fallback_name: str = "") -> Profile:
+    """
+    A profile from the text of a profile file: JSON as saved by the app or exported by the
+    browser simulation, or a YAML settings file with ground / segment / fit sections (which
+    takes ``fallback_name``).
+
+    :raises ParameterError: not a profile, or values that do not make valid settings.
+    """
+    import yaml
+
+    from .errors import ParameterError
+
+    try:
+        doc = yaml.safe_load(text)  # JSON is a subset of YAML
+    except (yaml.YAMLError, ValueError) as exc:
+        raise ParameterError(f"this is not a settings profile (JSON or YAML): {exc}") from exc
+    if not isinstance(doc, dict) or not any(k in doc for k in ("ground", "segment", "fit")):
+        raise ParameterError(
+            "this is not a settings profile: it has no ground, segment or fit section"
+        )
+    name = str(doc.get("name") or fallback_name).strip()
+    sections = _checked_sections(doc)
+    saved = f" on {doc['saved']}" if doc.get("saved") else ""
+    evidence = f"Saved by you{saved}"
+    if doc.get("source") == "simulation":
+        evidence = f"Untested on real data: tuned in the browser simulation{saved}."
+    return Profile(
+        name, str(doc.get("summary") or "Your saved settings."), **sections, evidence=evidence
+    )
+
+
+def _checked_sections(doc: dict) -> dict[str, dict]:
+    from . import inventory as inv
+    from .errors import ParameterError
+    from .traits.dbh.robust_fit import FitParams
+
+    out = {}
+    for key, cls in (("ground", inv.GroundParams), ("segment", inv.SegmentParams), ("fit", FitParams)):
+        values = doc.get(key) or {}
+        if not isinstance(values, dict):
+            raise ParameterError(f"the profile's {key} section is not a list of settings")
+        try:
+            cls(**values)
+        except TypeError as exc:
+            raise ParameterError(f"unknown setting in the profile, or a wrong value: {exc}") from exc
+        out[key] = dict(values)
+    return out
+
+
 def _user_profiles() -> dict[str, Profile]:
+    from .errors import FIPError
+
     out = {}
     d = user_profiles_dir()
     if not d.is_dir():
         return out
     for f in sorted(d.glob("*.json")):
         try:
-            doc = json.loads(f.read_text(encoding="utf-8"))
-            p = Profile(
-                doc["name"],
-                doc.get("summary") or "Your saved settings.",
-                ground=doc.get("ground", {}),
-                segment=doc.get("segment", {}),
-                fit=doc.get("fit", {}),
-                evidence="Saved by you" + (f" on {doc['saved']}" if doc.get("saved") else ""),
-            )
-        except (OSError, ValueError, KeyError, TypeError):
+            p = parse_profile(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError, FIPError):
             continue  # an unreadable file is skipped, not fatal
+        if not p.name:
+            continue
         out[p.name] = p
     return out
 
@@ -249,7 +294,7 @@ def all_profiles() -> dict[str, Profile]:
     return {**PROFILES, **{k: v for k, v in _user_profiles().items() if k not in PROFILES}}
 
 
-def save_user_profile(name: str, sections: dict, summary: str = "") -> Path:
+def save_user_profile(name: str, sections: dict, summary: str = "", source: str = "") -> Path:
     """
     Save ``sections`` ({"ground", "segment", "fit"}: overrides of the defaults) as a profile.
 
@@ -258,28 +303,39 @@ def save_user_profile(name: str, sections: dict, summary: str = "") -> Path:
     """
     import datetime
 
-    from . import inventory as inv
     from .errors import ParameterError
-    from .traits.dbh.robust_fit import FitParams
 
     name = name.strip()
     if not _norm(name):
         raise ParameterError("a profile needs a name")
     if any(_norm(name) == _norm(p) for p in PROFILES):
         raise ParameterError(f"{name!r} is a built-in profile; choose another name")
-    clean = {k: dict(sections.get(k) or {}) for k in ("ground", "segment", "fit")}
-    try:
-        inv.GroundParams(**clean["ground"])
-        inv.SegmentParams(**clean["segment"])
-        FitParams(**clean["fit"])
-    except TypeError as exc:
-        raise ParameterError(f"unknown setting in the profile: {exc}") from exc
+    clean = _checked_sections(sections)
     d = user_profiles_dir()
     d.mkdir(parents=True, exist_ok=True)
     path = d / f"{_norm(name)}.json"
     doc = {"name": name, "summary": summary, "saved": datetime.date.today().isoformat(), **clean}
+    if source:
+        doc["source"] = source
     path.write_text(json.dumps(doc, indent=1), encoding="utf-8")
     return path
+
+
+def import_user_profile(text: str, fallback_name: str = "") -> tuple[Profile, bool]:
+    """
+    Save a profile file's text among your profiles: (profile, whether it replaced one of the
+    same name). A replaced file is kept next to it as ``.json.bak``.
+
+    :raises ParameterError: see :func:`parse_profile` and :func:`save_user_profile`.
+    """
+    p = parse_profile(text, fallback_name)
+    old = user_profiles_dir() / f"{_norm(p.name)}.json"
+    before = old.read_text(encoding="utf-8") if _norm(p.name) and old.is_file() else None
+    source = "simulation" if "simulation" in p.evidence else ""
+    save_user_profile(p.name, p.sections(), p.summary, source)
+    if before is not None:
+        old.with_suffix(".json.bak").write_text(before, encoding="utf-8")
+    return get(p.name), before is not None
 
 
 def delete_user_profile(name: str) -> None:
@@ -295,9 +351,18 @@ def delete_user_profile(name: str) -> None:
 
 
 def get(name: str) -> Profile:
-    """The site profile called ``name`` (case and spaces/punctuation ignored), built-in or yours."""
+    """
+    The site profile called ``name`` (case and spaces/punctuation ignored), built-in or yours,
+    or the one in the profile file ``name`` (.json, .yaml).
+    """
     from .errors import ParameterError
 
+    if name.lower().endswith((".json", ".yaml", ".yml")):
+        path = Path(name).expanduser()
+        if not path.is_file():
+            raise ParameterError(f"profile file not found: {name}")
+        p = parse_profile(path.read_text(encoding="utf-8"), path.stem)
+        return p if p.name else replace(p, name=path.stem)
     for p in all_profiles().values():
         if _norm(p.name) == _norm(name):
             return p

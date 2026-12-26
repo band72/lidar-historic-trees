@@ -57,6 +57,10 @@ fit:
   reject_roof_posts: true      # posts of sheds/carports: the material above them is one smooth roof plane
   roof_layer_fraction: 0.2     # share of the points near the best plane above the stem that lie on it (3 cm)
   roof_min_span: 0.3           # share of the 1.5 m disc around the stem the plane covers
+  reject_posts: true           # lamp/sign posts: a bare shaft that ends abruptly where the scanner saw higher
+  post_max_dbh: 0.20           # ... thinner than this (m); thicker ones (palms!) are left to pole_action
+  reject_walls: true           # pieces of house walls seen from one side
+  trunk_ground_ring: true      # breast height above the ground 0.3-1 m around the trunk, not above the root flare
   large_tree_dbh: 0.5          # large_tree = yes at this DBH (m) or more
   ground_check_tolerance: 0.5  # warn when the ground under a stem is this far (m) from the ground around it; 0 = off
   pole_action: flag            # bare column (pole, snag, or trunk with its crown out of view): flag, reject, off

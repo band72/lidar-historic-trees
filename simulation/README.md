@@ -19,11 +19,21 @@ It needs a graphics card with WebGL 2. Lower "Number of trees" and "Pulses per s
 
 Drag to turn the view, scroll to zoom, press space to pause.
 
-**Copy settings** gives a YAML file with the changed detection settings for the real program:
+## Using the settings in the main program
 
-```bash
-fip inventory cloud.laz -c my_settings.yaml
-```
+Under *Settings profile*, enter a name and press **Export profile**. The JSON file holds the detection
+settings you changed, in the format of the program's own profiles. Then either
+
+- in the web app, open **Import a profile** in the sidebar and choose the file. It is applied, and it stays
+  in the *Site profile* list, marked as untested on real data; or
+- on the command line, name the file: `fip inventory cloud.laz --profile my-profile.json`.
+
+Importing a profile of the same name replaces the old one, which is kept as a `.json.bak` file. **Import profile** here reads
+such files too, including ones saved in the app. Breast height, confidence level, systematic uncertainty and
+DBH offset are not part of a profile: they belong to your organisation's standard and your scanner's
+calibration, so set them in the program.
+
+**Copy as YAML** copies every changed detection setting, for `fip inventory cloud.laz -c my_settings.yaml`.
 
 Settings tuned here are a starting point. Real scans have other noise, occlusion and vegetation, so check
 them on a real cloud before relying on them.
@@ -31,8 +41,8 @@ them on a real cloud before relying on them.
 ## How it relates to the Python code
 
 `src/detector.js` is a translation of the pipeline: cloth ground filter, ground refinement, heights, 1–4 m
-slice, Quickshift++, splitting of merged stems, circle and cylinder fit, trunk, roof and pole checks,
-confidence interval, removal of duplicates. `tests/inventory/test_rover_simulation.py` runs both on the
+slice, Quickshift++, splitting of merged stems, circle and cylinder fit, trunk, roof, post, wall and pole checks,
+ground level around the trunk, confidence interval, removal of duplicates. `tests/inventory/test_rover_simulation.py` runs both on the
 same clouds and compares the trees.
 
 Known differences:

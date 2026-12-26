@@ -148,6 +148,14 @@ class FitParams:
     #: Needs the overhead cloud (fit_trees(..., overhead=...)); trees score 0.08-0.09 on
     #: real data, roofs 0.28-0.60.
     reject_roof_posts: bool = True
+    #: reject lamp, sign and signal posts: a bare shaft thinner than post_max_dbh that ends
+    #: abruptly although the scanner saw higher around it (structures.PostCheck). Thicker ones
+    #: are left to pole_action: a palm's shaft looks the same.
+    reject_posts: bool = True
+    post_max_dbh: float = 0.20
+    #: reject pieces of a wall: a stem seen over less than half of its circumference with a
+    #: vertical plane at least 1.1 m long through its surface (OverheadIndex.wall)
+    reject_walls: bool = True
     #: trees with DBH at least this (m) get large_tree = yes (lower-bound DBH: only if even the
     #: lower bound reaches it); 0.5 m is about 20 in
     large_tree_dbh: float = 0.5
@@ -162,6 +170,11 @@ class FitParams:
     #: when true, re-fit stems whose ground_offset exceeds ground_check_tolerance using the
     #: local 3 m L1 ground plane instead of the biased single-point IDW elevation
     correct_ground_offset: bool = False
+    #: measure breast height from the ground in a ring 0.3-1 m outside the trunk. Points on the
+    #: root flare count as ground and lift the terrain under a trunk: by about 11 cm in
+    #: simulated scans with known ground, and 5-10 cm (median) on the 2022-03-08 drive, which
+    #: takes the DBH too high up. The ring was within 1-2 cm of the true ground.
+    trunk_ground_ring: bool = True
     #: detect root flare / buttressing at breast height and shift measurement upward if needed
     detect_root_flare: bool = True
     #: pre-filter isotropic foliage/clutter via local PCA linearity before 2D circle RANSAC
@@ -256,6 +269,9 @@ class FitParams:
         require(0.0 <= self.one_sided_arc <= 1.0, "one_sided_arc must be in [0, 1]")
         require(0.0 < self.roof_layer_fraction <= 1.0, "roof_layer_fraction must be in (0, 1]")
         require(0.0 <= self.roof_min_span <= 2.0, "roof_min_span must be in [0, 2]")
+        for name in ("trunk_ground_ring", "reject_posts", "reject_walls"):
+            require(isinstance(getattr(self, name), bool), f"{name} must be boolean")
+        require(0.0 <= self.post_max_dbh <= 1.0, "post_max_dbh must be in [0, 1] m")
         require(0.0 < self.large_tree_dbh <= 5.0, "large_tree_dbh must be in (0, 5] m")
         for name in ("pole_action", "short_action"):
             require(
