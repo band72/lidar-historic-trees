@@ -371,7 +371,7 @@ def inventory(
     model_sd: Annotated[Optional[float], typer.Option(help="Override fit.model_sd, in the input unit; calibrate with `fip calibrate`.")] = None,
     dbh_offset_cm: Annotated[Optional[float], typer.Option("--dbh-offset-cm", help="Add this many cm (+/- 2) to every DBH and its interval, to remove a bias measured in the field; `fip calibrate` suggests it.")] = None,
     complete_partial: Annotated[bool, typer.Option("--complete-partial/--no-complete-partial", help="Complete stems seen from one side by measuring over a taller window (fit.complete_partial_stems).")] = False,
-    profile: Annotated[Optional[str], typer.Option("--profile", "-p", help="Site profile to start from: Default, 'Roadside / Farmstead', Shrubs, 'Isolated Trees', 'Clear Forest', 'Tall Wide Trees', 'Large DBH Trees', or one you saved in the app. A --config file and other options override its values.")] = None,
+    profile: Annotated[Optional[str], typer.Option("--profile", "-p", help="Site profile to start from: Default, 'Roadside / Farmstead', Shrubs, 'Isolated Trees', 'Clear Forest', 'Tall Wide Trees', 'Large DBH Trees', one you saved in the app, or a profile file (.json) exported by the app or the browser simulation. A --config file and other options override its values.")] = None,
     scanner: Annotated[Optional[str], typer.Option("--scanner", help="Scanner profile: 'Vehicle (mobile lidar)' (default), 'Backpack / handheld', 'Tripod (terrestrial)' or 'Drone (UAV)' (a unique start, e.g. drone, is enough). Sets the trunk point density the site profile scales.")] = None,
     exclusions_fp: Annotated[Optional[Path], typer.Option("--exclusions", exists=True, help="Reapply a saved review: exclusions.json from an earlier run (or its folder). Trees are matched by stem position, so ids may differ between runs.")] = None,
     log_level: Annotated[str, typer.Option(help="Console log level: trace, debug, info, warn.")] = "info",
@@ -401,9 +401,10 @@ def inventory(
         if profile or scanner:
             from . import profiles
 
-            profile = profiles.get(profile or profiles.DEFAULT).name
+            chosen = profile or profiles.DEFAULT
             scanner = profiles.get_scanner(scanner or profiles.DEFAULT_SCANNER).name
-            config = profiles.merged(profile, config, scanner)
+            config = profiles.merged(chosen, config, scanner)
+            profile = profiles.get(chosen).name
             logger.info(
                 f"site profile: {profile}; scanner: {scanner}"
                 + (f" (overridden by {config_fp})" if config_fp else "")

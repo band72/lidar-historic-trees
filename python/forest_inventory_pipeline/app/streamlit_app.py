@@ -47,7 +47,7 @@ from forest_inventory_pipeline.utils import logger
 
 from forest_inventory_pipeline.app.file_browser import browse, load_prefs, save_pref
 from forest_inventory_pipeline.app.geo_panels import drive_panel, georef_panel
-from forest_inventory_pipeline.app.profile_panel import profile_save_panel, sidebar_profile
+from forest_inventory_pipeline.app.profile_panel import profile_save_panel, section_extras, sidebar_profile
 from forest_inventory_pipeline.app.results_view import (
     records_frame,
     to_display,
@@ -680,9 +680,11 @@ def sidebar_segmentation():
         rigidness=rigid,
         refine_tolerance=refine,
         source=gsource,
+        **section_extras("ground"),
     )
     sp = inv.SegmentParams(
-        k=k, beta=beta, voxel_size=voxel, min_z=zr[0], max_z=zr[1], min_tree_points=min_pts
+        k=k, beta=beta, voxel_size=voxel, min_z=zr[0], max_z=zr[1], min_tree_points=min_pts,
+        **(section_extras("segment") if mode == "stem_inventory" else {}),
     )
     return go_btn, gp, sp, mode, auto_tile, tile_size, tile_overlap, include_stems
 
@@ -715,8 +717,8 @@ def sidebar_fit(mode: str = "stem_inventory") -> FitParams | None:
                     "Band half-width (ft)",
                     0.2,
                     2.0,
-                    0.8,
-                    0.05,
+                    step=0.05,
+                    key="f_band_ft",
                     help="Points within breast height ± this are used.",
                 ),
                 U.unit,
@@ -735,8 +737,8 @@ def sidebar_fit(mode: str = "stem_inventory") -> FitParams | None:
             "Band half-width (m)",
             0.05,
             0.6,
-            0.25,
-            0.01,
+            step=0.01,
+            key="f_band_m",
             help="Points within breast height ± this are used.",
         )
     conf = s.slider("Confidence level", 0.80, 0.99, 0.95, 0.01, format="%.2f")
@@ -783,7 +785,7 @@ def sidebar_fit(mode: str = "stem_inventory") -> FitParams | None:
         rmax = st.slider("Max DBH (cm)", 20, 400, step=5, key="f_rmax")
         #tilt = st.slider("Max stem tilt (°)", 5.0, 45.0, step=0.5, key="f_tilt")
         tilt = st.slider("Max stem tilt (°)", 5.0, 59.0, step=0.5, key="f_tilt")
-        iters = st.slider("RANSAC iterations", 100, 20000, 2000, 100)
+        iters = st.slider("RANSAC iterations", 100, 20000, step=100, key="f_iters")
         nboot = st.slider("Bootstrap resamples", 50, 2000, 200, 50, disabled=method != "bootstrap")
     with s.expander("Quality flags"):
         cov = st.slider(
@@ -822,6 +824,26 @@ def sidebar_fit(mode: str = "stem_inventory") -> FitParams | None:
             help="Posts of sheds, carports and pole barns look like trunks. Above them, the "
             "material lies on one smooth roof plane; above a tree it never does.",
         )
+        posts = st.toggle(
+            "Reject lamp and sign posts",
+            key="f_posts",
+            disabled=not trunk_check,
+            help="A bare shaft under 20 cm that ends abruptly although the scanner saw higher "
+            "around it. Trunks fade out in their crown.",
+        )
+        walls = st.toggle(
+            "Reject pieces of walls",
+            key="f_walls",
+            disabled=not trunk_check,
+            help="Objects seen from one side with a flat vertical plane of 1.1 m or more "
+            "through their surface.",
+        )
+        ring = st.toggle(
+            "Breast height from the ground around the trunk",
+            key="f_ring",
+            help="Uses the ground 0.3-1 m outside the trunk. Points on the root flare otherwise "
+            "lift the ground, and the DBH is measured too high up.",
+        )
         corr_ground = st.toggle(
             "Auto-correct suspect ground elevation",
             key="f_corr_ground",
@@ -842,7 +864,6 @@ def sidebar_fit(mode: str = "stem_inventory") -> FitParams | None:
             "Minimum trunk continuity (%)",
             0,
             100,
-            80,
             step=5,
             key="f_continuity",
             disabled=not trunk_check,
@@ -903,8 +924,8 @@ def sidebar_fit(mode: str = "stem_inventory") -> FitParams | None:
             "Tallest window (± m)" if not U.feet else "Tallest window (± ft)",
             0.3 if not U.feet else 1.0,
             1.2 if not U.feet else 4.0,
-            0.75 if not U.feet else 2.5,
-            0.05 if not U.feet else 0.1,
+            step=0.05 if not U.feet else 0.1,
+            key="f_maxhw_ft" if U.feet else "f_maxhw_m",
             disabled=not complete,
             help="How far above and below breast height the window may grow.",
         )
@@ -944,6 +965,9 @@ def sidebar_fit(mode: str = "stem_inventory") -> FitParams | None:
         complete_partial_stems=complete,
         reject_non_stems=trunk_check,
         reject_roof_posts=roof,
+        reject_posts=posts,
+        reject_walls=walls,
+        trunk_ground_ring=ring,
         correct_ground_offset=corr_ground,
         min_top_above_breast_height=float(st.session_state["f_minh"]),
         min_stem_dominance=float(st.session_state["f_dom"]),

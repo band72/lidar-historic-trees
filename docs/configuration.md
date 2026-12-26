@@ -21,6 +21,9 @@ fit:
   ci_method: analytic       # or bootstrap
   model_sd: 0.005           # systematic uncertainty (m); calibrate it
   split_stems: true         # recover trees merged by segmentation (requires vertical continuity)
+  trunk_ground_ring: true   # breast height above the ground 0.3-1 m around the trunk, not above the root flare
+  reject_posts: true        # lamp, sign and signal posts thinner than post_max_dbh (0.20 m)
+  reject_walls: true        # pieces of house walls seen from one side
   correct_ground_offset: false  # true: re-fit stems whose ground_offset exceeds ground_check_tolerance
   min_arc_coverage: 0.6     # stems scanned from fewer sides than this are flagged
   complete_partial_stems: false  # true: measure flagged stems over a taller window to see more of the circle

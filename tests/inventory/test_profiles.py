@@ -180,3 +180,44 @@ def test_cli_scanner_and_saved_profile(tmp_path):
     p = json.loads((tmp_path / "o" / "run.json").read_text())["parameters"]
     assert p["site_profile"] == "Mine" and p["scanner_profile"] == "Drone (UAV)"
     assert p["fit"]["max_tilt_deg"] == 25.0 and p["fit"]["min_surface_density"] == 150.0
+
+
+SIMULATION_FILE = """{"name": "Old park oaks", "summary": "Tuned in the rover simulation (park).",
+ "saved": "2026-12-26", "source": "simulation", "ground": {"cloth_resolution": 0.6},
+ "segment": {"k": 120, "lower_trunk_cores": true},
+ "fit": {"band_half_width": 0.3, "min_stem_continuity": 0.7, "ransac_iterations": 3000,
+         "max_radius": 0.9, "post_max_dbh": 0.16, "adaptive_surface_density": true}}"""
+
+
+def test_import_a_profile_exported_by_the_simulation(tmp_path, monkeypatch):
+    monkeypatch.setenv("FIP_HOME", str(tmp_path))
+    prof, replaced = profiles.import_user_profile(SIMULATION_FILE)
+    assert not replaced and prof.fit["max_radius"] == 0.9 and prof.segment["k"] == 120
+    assert "Untested on real data" in profiles.get("old park oaks").evidence
+    changed = SIMULATION_FILE.replace("0.16", "0.18")
+    prof, replaced = profiles.import_user_profile(changed)
+    assert replaced and prof.fit["post_max_dbh"] == 0.18
+    assert "0.16" in (tmp_path / "profiles" / "oldparkoaks.json.bak").read_text()
+    assert len([p for p in profiles.all_profiles() if p == "Old park oaks"]) == 1
+
+
+def test_profile_file_works_directly_on_the_command_line(tmp_path):
+    f = tmp_path / "park.json"
+    f.write_text(SIMULATION_FILE)
+    assert profiles.get(str(f)).name == "Old park oaks"
+    assert profiles.merged(str(f))["fit"]["band_half_width"] == 0.3
+    with pytest.raises(ParameterError, match="not found"):
+        profiles.get(str(tmp_path / "missing.json"))
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["", "hello", "[1, 2]", '{"name": "x"}', '{"name": "x", "fit": [1]}', "{\"fit\": ",
+     '{"name": "x", "fit": {"no_such_setting": 1}}', '{"name": "x", "fit": {"max_radius": "big"}}',
+     '{"name": "x", "fit": {"max_radius": 99}}', '{"name": "Shrubs", "fit": {}}', '{"fit": {}}'],
+)
+def test_bad_profile_files_are_refused(text, tmp_path, monkeypatch):
+    monkeypatch.setenv("FIP_HOME", str(tmp_path))
+    with pytest.raises(ParameterError):
+        profiles.import_user_profile(text)
+    assert not list(tmp_path.rglob("*.json"))

@@ -355,3 +355,43 @@ def test_warning_triangles_are_drawn_smaller_than_circles():
     for key in (STATUS_WARNING, LOWER_BOUND):
         small = _marker_size(size, CATEGORY_STYLE[key])
         assert small.max() <= 20 and small.min() >= 6
+
+
+def test_every_setting_of_an_imported_profile_reaches_the_run(app):
+    """Also those without a slider: grouping and band settings were silently dropped before."""
+    import yaml
+
+    from forest_inventory_pipeline import profiles
+
+    doc = {
+        "name": "From the simulation", "source": "simulation",
+        "ground": {"cloth_resolution": 0.6, "refine_cell": 1.2},
+        "segment": {"k": 120, "lower_trunk_cores": True},
+        "fit": {"band_half_width": 0.3, "min_stem_continuity": 0.7, "ransac_iterations": 3000,
+                "max_radius": 0.9, "post_max_dbh": 0.16, "adaptive_surface_density": True,
+                "reject_walls": False, "trunk_ground_ring": False},
+    }
+    profiles.import_user_profile(yaml.safe_dump(doc))
+    app.run()
+    next(s for s in app.sidebar.selectbox if s.label == "Site profile").set_value(doc["name"]).run()
+    assert not app.exception
+    assert not any("changed from this profile" in c.value for c in app.sidebar.caption)
+    app.sidebar.number_input[0].set_value(8)
+    next(b for b in app.sidebar.button if b.label == "Run tree extraction").click().run()
+    assert not app.exception and not app.error
+    text = next(c.value for c in app.code if c.value.startswith("# LiDAR Tree Inventory"))
+    used = yaml.safe_load(text)
+    for section in ("ground", "segment", "fit"):
+        for key, value in doc[section].items():
+            assert used[section][key] == pytest.approx(value), key
+
+
+def test_profile_values_outside_the_sliders_do_not_break_the_app(app):
+    from forest_inventory_pipeline import profiles
+    from forest_inventory_pipeline.app.profile_panel import limited_settings
+
+    profiles.import_user_profile('{"name": "Extreme", "segment": {"k": 900}, "fit": {"max_tilt_deg": 3}}')
+    assert len(limited_settings("Extreme")) == 2
+    app.run()
+    next(s for s in app.sidebar.selectbox if s.label == "Site profile").set_value("Extreme").run()
+    assert not app.exception

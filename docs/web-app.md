@@ -60,6 +60,10 @@ The user-saved **Airborne (relaxed stems)** profile in this installation enables
 
 **Pole and shrub checks** (sidebar, under *3 · Fit stems*): a bare column seen to 4 m or more with almost nothing around it (`pole_*`), and an object under 3.6 m with a DBH of 30 cm or more (`short_*`), can each be **flagged** for review (default), **rejected**, or switched **off**. For a pine stand, set the bare-column check to flag or off: a vehicle lidar cannot tell a pole from a tall trunk whose crown is above its view.
 
+**Import a profile** (sidebar, under *Scanner*) reads a profile file exported from the [browser simulation](../simulation/README.md) or from another installation (*Settings* tab, *Export profile*). It is checked, saved among your profiles and applied; a profile of the same name is replaced and kept as `.json.bak`. A value outside a slider's range is moved to its end, and the message says so. Settings without a slider apply too.
+
+**Posts and walls** (sidebar, *Trunk check*): lamp, sign and signal posts and pieces of house walls are rejected. A post is a bare shaft under 20 cm that ends abruptly where the scanner saw higher around it. *Breast height from the ground around the trunk* ignores points on the root flare.
+
 **Your own profiles.** In the **Settings** tab, *Save as profile* stores the settings that differ from the defaults (not breast height, confidence or the calibrated uncertainty) under a name. It appears in the *Site profile* list and works with `--profile NAME`. Saved profiles live in the app's settings folder (`~/.config/lidar-tree-inventory/profiles` on Linux, `%APPDATA%\LiDARTreeInventory\profiles` on Windows) and can be deleted there or in the Settings tab.
 
 ## Step 2 · Find trees

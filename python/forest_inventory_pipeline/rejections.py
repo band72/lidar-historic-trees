@@ -25,6 +25,8 @@ REJECTION_REASONS = (
     ("few breast-height points on the circle", "breast-height points on the fitted surface", "Min. points per m²; the cluster may be clutter"),
     ("seen from one side, cluttered", "seen from one side", "none: rejected as clutter, structures or several stems"),
     ("flat strip (wall, fence)", "strip is flat", "none: not a stem"),
+    ("lamp or sign post", "a post, not a trunk", "Reject lamp and sign posts (Trunk check)"),
+    ("piece of a wall", "part of a wall", "Reject pieces of walls (Trunk check)"),
     ("no circle found", "no circle", "Max DBH; Inlier tolerance"),
 )
 
