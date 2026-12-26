@@ -87,24 +87,24 @@ Thicker bare columns are flagged for review instead, because a palm or a tall pi
 
 ## Documentation
 
-| Page | What is in it |
+| Page | Contents |
 |---|---|
-| [Install](docs/install.md) | Windows, Linux, from source, Docker, and the self-test |
-| [Quick start](docs/quick-start.md) | The demo plot, the preferred input file and the recommended workflow |
+| [Install](docs/install.md) | Windows, Linux, source, Docker, self-test |
+| [Quick start](docs/quick-start.md) | Demo plot, preferred input file, recommended workflow |
 | [Using the web app](docs/web-app.md) | Sidebar steps, site and scanner profiles, airborne screening, results |
-| [Using the command line](docs/command-line.md) | Every `fip` command and option, tiles for large clouds, georeferencing, drives |
-| [Input data](docs/input-data.md) | Point cloud formats, units, ROS bags and the KISS-ICP walkthrough |
+| [Using the command line](docs/command-line.md) | `fip` commands and options, tiling large clouds, georeferencing, drives |
+| [Input data](docs/input-data.md) | Point cloud formats, units, ROS bags, KISS-ICP walkthrough |
 | [Outputs](docs/outputs.md) | `trees.csv`, DXF, GeoJSON, segmented points, `run.json` |
-| [Configuration](docs/configuration.md) | The settings file and its main keys |
+| [Configuration](docs/configuration.md) | Settings file and main keys |
 | [How the measurement works](docs/how-it-works.md) | Ground, segmentation, stem fit, intervals, trunk checks, real-data tests |
-| [Calibrating the confidence interval](docs/calibration.md) | Field measurements, `model_sd` and the DBH offset |
-| [Plugins](docs/plugins.md) | Readers, exporters and per-tree metrics |
+| [Calibrating the confidence interval](docs/calibration.md) | Field measurements, `model_sd`, DBH offset |
+| [Plugins](docs/plugins.md) | Readers, exporters, per-tree metrics |
 | [Troubleshooting](docs/troubleshooting.md) | Symptoms and fixes |
 | [Development and roadmap](docs/development.md) | Tests, CI, releases, project layout, roadmap |
-| [Real-data findings](docs/real_data/README.md) | Results, images and the to-do list from a real 11-minute drive |
-| [Partly visible stems](docs/partly_visible_stems.md) | Simulations behind the one-sided-stem handling, with settings and limits |
-| [Rover simulation](simulation/README.md) | Controls, exporting a settings profile, and how the simulation relates to the program |
-| [Roadmap](TODO.md) | What is done and what is open |
+| [Real-data findings](docs/real_data/README.md) | Results, images, to-do list from a real 11-minute drive |
+| [Partly visible stems](docs/partly_visible_stems.md) | One-sided stem simulations, settings, limits |
+| [Rover simulation](simulation/README.md) | Controls, settings profile export, relation to main program |
+| [Roadmap](TODO.md) | Completed and open work |
 
 
 ---
