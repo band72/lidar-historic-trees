@@ -69,6 +69,28 @@ def test_simulation_detector_matches_python(cloud, fit, tmp_path):
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
+def test_simulation_finds_the_same_sparse_trunks(tmp_path):
+    plot = make_plot(n_trees=8, seed=4)  # thinned to about 400 points per m^2 of trunk
+    ground = plot.points[:, 2] < np.percentile(plot.points[:, 2], 5) + 0.3
+    keep = ground | (np.random.default_rng(0).random(len(ground)) < 0.045)
+    points = np.asarray(plot.points[keep], dtype=np.float32).astype(float)
+    counts = {}
+    for limit in (0.0, 0.3):
+        fit = {"sparse_trunk_min_dbh": limit}
+        records = inv.process_cloud(
+            points, None, inv.GroundParams(), inv.SegmentParams(), FitParams(**fit)
+        )
+        expected = np.array([[r.x, r.y, r.dbh] for r in records if r.fitted]).reshape(-1, 3)
+        found = _javascript(points, fit, tmp_path)
+        assert len(found) == len(expected)
+        for x, y, dbh in expected:
+            d = np.hypot(found[:, 0] - x, found[:, 1] - y)
+            assert d.min() < 0.05 and found[d.argmin(), 2] == pytest.approx(dbh, abs=0.01)
+        counts[limit] = len(expected)
+    assert counts[0.3] >= counts[0.0] + 3
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
 def test_simulation_defaults_are_the_programs_defaults():
     code = "console.log(JSON.stringify(require(process.argv[1]).DEFAULTS))"
     cmd = ["node", "-e", code, str(SIM / "src" / "detector.js")]
