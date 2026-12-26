@@ -60,12 +60,12 @@
 - [x] **Settings profiles from the simulation**: Export in `simulation/index.html`, import in the web app or use with `--profile FILE`.
 - [ ] **Lamp posts inside a crown**: A post with leaves on six or more of eight sides is kept, because small trees with a high crown look the same (6 of 25 were lost without this rule).
 
-## Limb Removal (2026-12-26)
+## Limb Removal (2026-12-26, v0.1.24)
 - [x] **Second try for rejected clusters without their limb points (`rain.py`)**: Off by default (`fit.rain_retry`, `fit.rain_cutoff_deg`). On the backpack map it recovered 2 plausible trees and changed no tree that already fitted.
 - [ ] **Exclude low crowns, so that only trunks remain**: The rain filter starts after the canopy above the height slice (4 m) is gone, but branches and leaves of low crowns inside the 1-4 m slice are still in the cluster, and the filter only sees clusters the stem fit rejected. The goal is to exclude every feature that is not a trunk. The limit is the data collected: where a crown hides the trunk from the scanner there are no trunk points to recover, so measure first how many rejected clusters hold enough trunk points at breast height.
 - [ ] **Check the filter on another scan**: The rule that at least 45 % of the circumference must be visible was chosen after seeing the backpack map's results.
 
-## Sparse Trunks (2026-12-26)
+## Sparse Trunks (2026-12-26, v0.1.24)
 - [x] **Keep wide trunks with few points (`robust_fit.is_clear_trunk`, `fit.sparse_trunk_min_dbh`)**: Checking 1,016 rejected clusters of two real maps showed large, plainly visible trunks rejected only by `min_surface_density`. A trunk of 30 cm or more that is hollow, unbroken and seen over 45 % is now kept as a warning, as a last resort.
 - [ ] **Field-check the recovered trunks**: They were judged by eye from their points. The limits (80 points per m², inside and outside shares) were set on these two maps. On the 2022-03-08 drive some narrow ones may be poles, and their DBH is uncertain because the points are blurred.
 - [ ] **Judge sparse trunks under 30 cm**: Scan noise fills their inside, so the hollow test cannot be used.
