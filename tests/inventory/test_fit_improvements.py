@@ -95,3 +95,20 @@ def test_peak_memory_is_recorded(tmp_path):
     assert res.exit_code == 0, res.output
     p = json.loads((tmp_path / "o" / "run.json").read_text())["parameters"]
     assert p["points"] > 1000 and (p["peak_memory_gb"] is None or p["peak_memory_gb"] > 0.01)
+
+
+def _hint_notes(fit):
+    ground = _ground()
+    ground[:, 2] += 0.4 * np.exp(-np.hypot(ground[:, 0], ground[:, 1]) / 0.2)  # raised at the trunk
+    r = inv.fit_trees({1: _stem()}, ground, fit, center_hints=np.array([[0.05, 0.05]]))[0]
+    assert r.fitted, r.message
+    return r.message.count("canopy peak center")
+
+
+def test_canopy_hint_is_not_claimed_when_the_fit_did_not_use_it():
+    """The breast-height fit ignores canopy peaks, but every tree said one had seeded it."""
+    assert _hint_notes(FitParams()) == 0
+
+
+def test_canopy_hint_is_reported_once_when_the_tapered_fit_used_it():
+    assert _hint_notes(FitParams(full_height_taper=True)) == 1

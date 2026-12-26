@@ -903,6 +903,9 @@ def fit_trees(
         it, posts under a roof are rejected (``fit.reject_roof_posts``).
 
     :param metrics: names of metric plugins to run (None = all registered).
+
+    :param center_hints: (N, 2) canopy peak centers. They seed the full-height tapered fit
+        (``fit.full_height_taper``) of a cluster within 2 m; the breast-height fit ignores them.
     """
     gp = ground_params or GroundParams()
     load_plugins()
@@ -927,6 +930,7 @@ def fit_trees(
         logger.info(
             f"canopy peak center hints matched {len(hint_for)} of {len(trees)} stem clusters "
             "within 2 m"
+            + ("" if fit.full_height_taper else "; not used, because full_height_taper is off")
         )
     records: list[TreeRecord] = []
     t0 = time.perf_counter()
@@ -953,11 +957,6 @@ def fit_trees(
         try:
             hint = hint_for.get(tid)
             sf = fit_stem(pts, fit, seed_offset=tid, center_hint=hint)
-            if hint is not None and sf.dbh_method != "full-height taper":
-                sf.notes.append(
-                    f"canopy peak center ({hint[0]:.2f}, {hint[1]:.2f} m) "
-                    "seeded the stem fit; lower returns refined the center"
-                )
             first = (sf.center_x, sf.center_y, sf.radius)
             lift = _ground_lift(sf) if fit.trunk_ground_ring else 0.0
             if lift:
@@ -969,7 +968,6 @@ def fit_trees(
                     logger.debug(f"tree {tid}: kept the fit above the unlevelled ground: {exc}")
                     lift = 0.0
                 else:
-                    corrected.notes[:0] = [n for n in sf.notes if "canopy peak" in n]
                     sf = corrected
             return sf, "", lift, first
         except FitError as exc:
@@ -1316,9 +1314,11 @@ def export_records(
     stem: str = "trees",
     options: dict[str, dict] | None = None,
     metadata: bool = True,
+    errors: list[str] | None = None,
 ) -> list[Path]:
     """
-    Run each requested exporter. A failing exporter is logged and the rest still run.
+    Run each requested exporter. A failing exporter is logged and the rest still run; pass a
+    list as ``errors`` to learn which failed (``"<format>: <reason>"``).
 
     With ``metadata`` also writes ``<stem>.prj`` (when the CRS WKT is known) and
     ``run.json``: inputs, units, CRS, parameters, summary, and every output's size and
@@ -1335,7 +1335,8 @@ def export_records(
             if r.fitted else r
             for r in records
         ]
-    written, errors, outputs = [], [], []
+    written, outputs = [], []
+    errors = [] if errors is None else errors
     for fmt in formats:
         try:
             exp = registry.exporter(fmt)

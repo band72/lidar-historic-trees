@@ -13,6 +13,10 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash  # adds pipefail: without it `command | tee` hides a failing command
+
 jobs:
   health:
     runs-on: ubuntu-24.04
@@ -42,6 +46,7 @@ jobs:
         run: python -m pytest -q tests -p no:cacheprovider
 
       - name: Accuracy benchmark (analytic and bootstrap)
+        if: ${{ !cancelled() }}  # report this too when the tests fail
         env:
           LOG_LEVEL: warn
         run: |
@@ -50,6 +55,7 @@ jobs:
           done
 
       - name: Known vulnerabilities in dependencies
+        if: ${{ !cancelled() }}
         run: |
           echo "### pip-audit" >> "$GITHUB_STEP_SUMMARY"
           pip-audit --desc 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"

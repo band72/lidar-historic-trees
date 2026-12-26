@@ -694,8 +694,9 @@ def sidebar_fit(mode: str = "stem_inventory") -> FitParams | None:
     s = st.sidebar
     if mode == "airborne_screen":
         s.info(
-            "Canopy peak centers are found first and used to seed a separate lower-height stem "
-            "fit. The lower returns refine the center and determine DBH with a tapered model."
+            "DBH comes from a separate fit of the returns 1–4 m above ground. Canopy peak centers "
+            "seed that fit only when a profile switches on the full-height tapered fit "
+            "(full_height_taper); otherwise they are for review only."
         )
     if U.feet:
         bh = float(
@@ -1526,9 +1527,16 @@ def save_panel(records, fp: FitParams, seg: dict) -> None:
             )
             try:
                 with st.spinner(f"writing to {out} …"):
-                    written = inv.export_records(records, out, formats, ctx)
+                    errors: list[str] = []
+                    written = inv.export_records(records, out, formats, ctx, errors=errors)
                 save_pref("last_output_dir", str(folder))
-                st.success(f"Saved {len(written)} files to `{out}`")
+                if errors:
+                    st.warning(
+                        f"Saved {len(written)} files to `{out}`, but these formats could not be "
+                        "written: " + "; ".join(errors)
+                    )
+                else:
+                    st.success(f"Saved {len(written)} files to `{out}`")
                 st.code("\n".join(p.name for p in written), language=None)
                 logger.info(f"app: saved {len(written)} files to {out}")
             except Exception as exc:

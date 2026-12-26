@@ -185,3 +185,44 @@ def test_cli_georeference(tmp_path):
     assert a == (tmp_path / "geo2" / "trees_wgs84.csv").read_text()
     res = run(str(tmp_path / "trees.csv"), "-o", str(tmp_path / "geo3"))
     assert res.returncode == 2 and "--alignment" in res.stdout + res.stderr
+
+
+def _gnss_with_rows(path, fixes, extra):
+    rows = [f"{t:.4f},{la:.9f},{lo:.9f}" for t, la, lo in zip(fixes.time_s, fixes.lat, fixes.lon)]
+    path.write_text("\n".join(["time_s,lat,lon", *rows[:20], *extra, *rows[20:]]) + "\n")
+    return path
+
+
+def test_blank_gnss_rows_are_dropped_and_do_not_spoil_the_alignment(tmp_path):
+    """One row without a position used to turn the whole alignment into NaN, without an error."""
+    t, xy, fixes, _, _ = _drive()
+    f = _gnss_with_rows(tmp_path / "gnss.csv", fixes, [f"{fixes.time_s[20]:.4f},,", ",30.08,-83.09"])
+    got = georef.read_gnss_csv(f)
+    assert len(got) == len(fixes)
+    a = georef.fit_alignment(t, xy, got)
+    assert a.heading_deg == pytest.approx(-13.0, abs=0.3) and np.isfinite(a.rms_m)
+
+
+def test_gnss_file_without_any_position_is_an_error(tmp_path):
+    f = tmp_path / "gnss.csv"
+    f.write_text("time_s,lat,lon\n1,,\n2,,\n")
+    with pytest.raises(InputDataError, match="no usable"):
+        georef.read_gnss_csv(f)
+
+
+def test_blank_altitude_does_not_spoil_the_alignment(tmp_path):
+    t, xy, fixes, _, _ = _drive()
+    f = tmp_path / "gnss.csv"
+    rows = [f"{a:.4f},{b:.9f},{c:.9f},{'' if i == 7 else 20.0}"
+            for i, (a, b, c) in enumerate(zip(fixes.time_s, fixes.lat, fixes.lon))]
+    f.write_text("\n".join(["time_s,lat,lon,alt", *rows]) + "\n")
+    got = georef.read_gnss_csv(f)
+    assert len(got) == len(fixes)
+    assert np.isfinite(georef.fit_alignment(t, xy, got).rms_m)
+
+
+def test_blank_trajectory_rows_are_dropped(tmp_path):
+    f = tmp_path / "traj.csv"
+    f.write_text("time_s,x,y\n0,0,0\n1,,\n2,2,0\n")
+    t, xy = georef.read_trajectory(f)
+    assert t.tolist() == [0.0, 2.0] and xy.tolist() == [[0.0, 0.0], [2.0, 0.0]]
