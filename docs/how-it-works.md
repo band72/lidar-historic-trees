@@ -2,6 +2,8 @@
 
 # How the measurement works
 
+New here? See the same steps [in sketches](finding-the-trunk.md) first.
+
 1. **Ground.** The Cloth Simulation Filter separates ground points. A refinement step then removes stem bases that CSF labelled as ground. Without it, the terrain under each tree is lifted (about 0.4 m in tests), which moves the "1.3 m" band up the stem and biases DBH low on tapered stems.
 2. **Height normalization.** Each point's height above the interpolated terrain is computed (inverse-distance weighting). The x and y coordinates are not changed.
 3. **Tree segmentation.** Quickshift++ clusters a height slice into tree instances, as in the original paper. The setting `segment.lower_trunk_cores: true` finds the cluster cores on the lower trunk only (1.0-2.2 m), where crowns are less dense. It is off by default because on two real mobile-lidar segments it lost 12 real trunks and gained 6. If a cluster contains several stems at breast height (merged trees), they are split apart, and duplicate estimates of one stem are removed.

@@ -97,6 +97,7 @@ Thicker bare columns are flagged for review instead, because a palm or a tall pi
 | [Outputs](docs/outputs.md) | `trees.csv`, DXF, GeoJSON, segmented points, `run.json` |
 | [Configuration](docs/configuration.md) | Settings file and main keys |
 | [How the measurement works](docs/how-it-works.md) | Ground, segmentation, stem fit, intervals, trunk checks, real-data tests |
+| [Finding the trunk, in sketches](docs/finding-the-trunk.md) | Each method as a picture: isolating, measuring, rejecting, limb removal |
 | [Calibrating the confidence interval](docs/calibration.md) | Field measurements, `model_sd`, DBH offset |
 | [Plugins](docs/plugins.md) | Readers, exporters, per-tree metrics |
 | [Troubleshooting](docs/troubleshooting.md) | Symptoms and fixes |
