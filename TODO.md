@@ -54,3 +54,8 @@
 - [ ] **Make the ground filter independent of the thread count**: 1,735 of 44 M points changed class between 5 and 4 threads, which alone moves 0 to 3 borderline trees between runs of the same code.
 - [ ] **Trunks split between two clusters**: the whole-slice search can cut one trunk in two after a 1 mm change of the coordinates (synthetic plot, 8 trees, seed 4: 1,025 band points from LAS, 535 from PLY, DBH 2.3 mm smaller and an arc-coverage warning). v0.1.13 does the same. Joining clusters whose breast-height circles coincide would restore the lost points.
 - [ ] **Recover the 6 trees only the lower-trunk search finds**: positions in segment 360-480 s (local frame, m): (97.2, -52.8), (70.3, 33.8), (95.4, -89.4), (78.0, 11.6); in segment 120-240 s: (104.3, 27.8), (351.4, 3.7).
+
+## Posts, Walls and Ground Ring (2026-12-26, v0.1.23)
+- [x] **Reject posts and walls, take breast height from the ground ring (`structures.py`, `inventory.py`)**: Six simulated scans with 360 trees: false trunks 51 to 2, no trees lost.
+- [x] **Settings profiles from the simulation**: Export in `simulation/index.html`, import in the web app or use with `--profile FILE`.
+- [ ] **Lamp posts inside a crown**: A post with leaves on six or more of eight sides is kept, because small trees with a high crown look the same (6 of 25 were lost without this rule).
