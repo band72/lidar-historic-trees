@@ -28,7 +28,7 @@ from .quickshiftpp import QuickshiftPP
 from ..utils.decorators import log_scalars_in_arguments
 
 
-#: height range (above ground) in which 2D cores are searched; lower trunks only
+#: height range (above ground) in which 2D cores are searched with ``lower_trunk_cores``
 CORE_Z_MIN = 1.0
 CORE_Z_MAX = 2.2
 #: points above the core slice follow the stem below them if one lies within this XY distance (m);
@@ -67,6 +67,7 @@ def project_2d_then_cluster_3d(
     epsilon: float = 0.0,
     knn_algo: str = "kd_tree",
     leaf_size: int = 30,
+    lower_trunk_cores: bool = False,
 ) -> Cloud:
     """
     Uses quickshift. First clusters cores on a 2d ground projection. Then clusters to cores in 3d.
@@ -77,16 +78,18 @@ def project_2d_then_cluster_3d(
     :param epsilon: unused
     :param knn_algo: kd_tree will suffice. alternative is ball_tree for high dimensional cases.
     :param leaf_size: kd_tree leaf size
+    :param lower_trunk_cores: search cores between CORE_Z_MIN and CORE_Z_MAX only, instead of in
+        the whole slice. Off by default: it lost real trees (see docs/how-it-works.md)
     :returns: cloud with an instance attribute and colors colorized by instance.
     """
     qspp = QuickshiftPP(k=k, beta=beta, epsilon=epsilon, knn_algo=knn_algo, leaf_size=leaf_size)
     points = cloud.points
-    # Lower trunks are less contaminated by crowns, which otherwise supply large dense
-    # core regions that can pull neighboring stems into one instance. Core labels are mapped
-    # back to the full point vector before assignment, preserving Quickshift++'s index contract.
     z = points[:, 2]
     lower = (z >= CORE_Z_MIN) & (z <= CORE_Z_MAX)
-    if int(lower.sum()) >= k + 1:
+    if lower_trunk_cores and int(lower.sum()) >= k + 1:
+        # Lower trunks are less contaminated by crowns, whose large dense core regions can pull
+        # neighboring stems into one instance. Core labels are mapped back to the full point
+        # vector before assignment, preserving Quickshift++'s index contract.
         # k counts neighbours in the whole slice; with only part of the points kept, the same k
         # would reach proportionally farther in XY and bridge neighbouring stems, so scale it (square root: linear scaling lost real shed-row posts)
         k_core = max(10, min(k, int(round(k * np.sqrt(lower.sum() / len(points))))))
@@ -95,7 +98,7 @@ def project_2d_then_cluster_3d(
         cores[lower] = core_labels
         instance = _carry_labels_up(points, qspp.cluster_to_cores(points, cores), lower)
     else:
-        # Very sparse/short clouds retain the original behavior.
+        # the original search; also used when the lower slice is too sparse
         cores = qspp.cluster_cores(points[:, :2])
         instance = qspp.cluster_to_cores(points, cores)
     # NOTE: qs currently returns -1 for noise points

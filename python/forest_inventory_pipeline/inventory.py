@@ -144,8 +144,14 @@ class SegmentParams:
     #: stop before the k-NN query when its neighbour arrays would not fit in free memory;
     #: ``fip inventory --no-memory-check`` turns this off together with the other memory guards
     memory_check: bool = True
+    #: search cluster cores on the lower trunk (1.0-2.2 m) only, instead of in the whole slice
+    lower_trunk_cores: bool = False
 
     def __post_init__(self):
+        _require(
+            isinstance(self.lower_trunk_cores, bool),
+            f"lower_trunk_cores must be true or false, got {self.lower_trunk_cores!r}",
+        )
         _require(2 <= self.k <= 2000, f"k must be in [2, 2000], got {self.k}")
         _require(0 < self.beta < 1, f"beta must be in (0, 1), got {self.beta}")
         _require(
@@ -174,7 +180,8 @@ def log_run_settings(gp: GroundParams, sp: SegmentParams, fp: FitParams | None =
     top = "none" if sp.max_z is None else f"{sp.max_z:g}"
     logger.info(
         f"segmentation settings: height slice {sp.min_z:g}-{top} m, k={sp.k}, beta={sp.beta:g}, "
-        f"voxel={sp.voxel_size}, min_tree_points={sp.min_tree_points}, upsample={sp.upsample}"
+        f"voxel={sp.voxel_size}, min_tree_points={sp.min_tree_points}, upsample={sp.upsample}, "
+        f"lower_trunk_cores={sp.lower_trunk_cores}"
     )
     for label, params in (("ground", gp), ("fit", fp)):
         if params is not None:
@@ -617,7 +624,10 @@ def segment_trees(normalized: np.ndarray, params: SegmentParams) -> tuple[np.nda
     )
     try:
         clustered = project_2d_then_cluster_3d(
-            Cloud.from_points(work), k=params.k, beta=params.beta
+            Cloud.from_points(work),
+            k=params.k,
+            beta=params.beta,
+            lower_trunk_cores=params.lower_trunk_cores,
         )
     except Exception as exc:
         raise StageError("segment", f"quickshift++ failed: {type(exc).__name__}: {exc}") from exc
