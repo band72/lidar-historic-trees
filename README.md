@@ -24,6 +24,32 @@ It builds on the ICRA 2024 research code [PRBonn/forest_inventory_pipeline](http
 
 ---
 
+## How it finds a trunk
+
+Eight sketches, from raw points to a measured trunk. To move the rain slider yourself, download [finding-the-trunk.html](docs/sketches/finding-the-trunk.html) and open it in a browser.
+
+![A tree made of scan points with raindrops on it; limbs flatter than the cutoff angle of 65 degrees are greyed out](docs/sketches/1-rain.png)
+
+![Three sketches: flatten the ground, keep only 1 to 4 m, group points into objects](docs/sketches/2-isolate.png)
+
+![Three sketches: fit the circle, start from the right ground, say how much of the trunk was seen](docs/sketches/3-measure.png)
+
+![Six sketches: filled shrubs, posts under a flat roof, lamp posts that just stop, walls that keep going, bare columns, broken shafts](docs/sketches/4-reject.png)
+
+![Bars: at a 65 degree cutoff the rain filter removes 80 % of 30 degree limb points, 72 % at 45, 41 % at 60, and 2 % of a trunk leaning 20 degrees](docs/sketches/5-second-try.png)
+
+The second try is off by default: [turn on limb removal](docs/how-it-works.md#limb-removal-for-rejected-clusters).
+
+![Four tree plans from above: limbs turn 180, 144, 137.5 degrees or grow in opposite pairs](docs/sketches/6-limbs.png)
+
+Limb directions are an idea, not a feature of the program.
+
+![Real scan points of three rejected trunks, 96, 65 and 55 cm across, from the side and from above](docs/sketches/7-found.png)
+
+These trunks were judged by eye from their points, not measured in the field.
+
+![A low crown between the scanner and the trunk, so no point ever hits the trunk](docs/sketches/8-limits.png)
+
 ## Quick start
 
 Install from the [latest release](https://github.com/band72/lidar-historic-trees/releases/latest) (Windows installer, Linux archive) or from source: see [Install](docs/install.md). No data yet? The demo plot is a synthetic forest with known DBH, so you can see how accurate the results and intervals are:
