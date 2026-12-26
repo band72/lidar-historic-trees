@@ -37,8 +37,9 @@ On synthetic plots with known truth (5 plots × 30 trees): all 150 trees found, 
 
 ## No trunk found: use the canopy
 
-A crown often hides its own trunk. When an object is rejected but rises without a gap into a tree crown, it is kept with status `canopy` (`fit.canopy_fallback`, on by default): a **low-probability tree**, with a position and no DBH. It is on the maps and in the exports, and left out of DBH and basal-area totals.
+A crown often hides its own trunk. When an object is rejected but rises without a gap into a tree crown, it is kept with status `canopy` (`fit.canopy_fallback`, on by default): a **low-probability tree**, with a position and no measured DBH. It is on the maps and in the exports, and left out of DBH and basal-area totals.
 
+- **DBH estimated from the crown:** the crown's height and width give a rough DBH with the global equation of [Jucker et al. 2017](https://doi.org/10.1111/gcb.13388): `DBH (cm) = 0.557 × (height × crown diameter)^0.809`, in metres. `dbh_method` then says `canopy allometry (estimate)`, and `ci_low` and `ci_high` hold the equation's 95 % spread for single trees: **0.4 to 2.4 times the estimate**. A 20 m tree with an 8 m crown gives 34 cm, with a range of 14-82 cm. It is **not a measurement**: it stays out of DBH and basal-area totals, calibration and the matching of segments. A scanner on the ground often misses the top of the tree, so the estimate tends to be low.
 - **What counts as a crown:** within 2.5 m, at least 4 m² of material at least 1.5 m deep, reaching 4 m or more above ground (`canopy_min_height`), and scattered in all directions as foliage is. Roofs, walls and wires are smooth, so they do not count.
 - **What stays rejected:** objects recognised as something else (roof posts, lamp posts, walls, low shrubs), and anything within 3 m of a measured tree or of another tree of this kind.
 - **The position** is that of the object under the crown, not the middle of the crown.
@@ -66,7 +67,7 @@ The pipeline has been run on a real 11-minute drive at a rural site in north Flo
 
 ## Stems that are only partly visible
 
-When the scan sees only one side of a trunk, the program still measures it, says how much of the circumference it saw (`arc_coverage`), **flags it as a `warning`** below 40 %, and **widens its interval** for the part it could not see. A round stem is measured well even from half its circumference (0.1-0.2 cm error in simulation); a stem that is not round cannot be recognised from one side and can be off by more than 10 %. With `--complete-partial` (app: *Complete partly seen stems*), a flagged stem is also measured over a taller window, where a moving scanner may have seen other sides.
+When the scan sees only one side of a trunk, the program still measures it, says how much of the circumference it saw (`arc_coverage`), **flags it as a `warning`** below 40 %, and **widens its interval** for the part it could not see. A round stem is measured well even from half its circumference (0.1-0.2 cm error in simulation); a stem that is not round cannot be recognised from one side and can be off by more than 10 %. With `--complete-partial` (app: *Complete partly seen stems*), a stem seen over less than 60 % is also measured over a taller window, where a moving scanner may have seen other sides.
 
 What to do: scan from at least two sides where you can; review the flagged trees (filter by `warning`, or sort by `arc_coverage`); and tape-measure some of them for [calibration](calibration.md).
 

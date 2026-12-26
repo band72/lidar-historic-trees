@@ -23,7 +23,7 @@ fit:
   split_stems: true         # recover trees merged by segmentation (requires vertical continuity)
   trunk_ground_ring: true   # breast height above the ground 0.3-1 m around the trunk, not above the root flare
   reject_posts: true        # lamp, sign and signal posts thinner than post_max_dbh (0.20 m)
-  canopy_fallback: true     # no trunk found under a tree crown: a low-probability tree without a DBH
+  canopy_fallback: true     # no trunk found under a tree crown: a low-probability tree, DBH only estimated
   reject_walls: true        # pieces of house walls seen from one side
   correct_ground_offset: false  # true: re-fit stems whose ground_offset exceeds ground_check_tolerance
   min_arc_coverage: 0.4     # stems scanned from fewer sides than this are flagged

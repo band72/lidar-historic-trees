@@ -568,7 +568,9 @@ def write_outputs(
                 desc = f"kept as a tree by a reviewer, DBH not measured; {pos}"
             elif r.get("status") == STATUS_CANOPY:
                 name = f"T{r['tree_id']} canopy"
-                desc = f"crown seen but no trunk measured, low probability, no DBH; {pos}"
+                desc = f"crown seen but no trunk measured, low probability; {pos}"
+                if isinstance(dbh, float):
+                    desc += f"; DBH roughly {dbh:.0f} cm, estimated from the crown"
             elif isinstance(dbh, float):
                 name = f"T{r['tree_id']} {'>=' if lower else ''}{dbh:.0f}cm"
                 desc = (

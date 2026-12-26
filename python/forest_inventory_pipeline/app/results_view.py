@@ -57,7 +57,7 @@ def summary_row(df: pd.DataFrame, extent: np.ndarray, truth, units: DisplayUnits
     cols[0].metric(
         "Trees fitted",
         f"{len(fitted)} / {len(df)}",
-        help=f"{(df.status == STATUS_OK).sum()} ok, {(df.status == STATUS_WARNING).sum()} with warnings, {(df.status == STATUS_CANOPY).sum()} from the canopy only (no DBH), {(df.status == STATUS_FAILED).sum()} failed",
+        help=f"{(df.status == STATUS_OK).sum()} ok, {(df.status == STATUS_WARNING).sum()} with warnings, {(df.status == STATUS_CANOPY).sum()} from the canopy only (DBH not measured), {(df.status == STATUS_FAILED).sum()} failed",
     )
     cols[1].metric("Mean DBH", f"{fitted.dbh_d.mean():.1f} {units.dl}" if len(fitted) else "—")
     cols[2].metric(
@@ -120,7 +120,16 @@ def _status_legend_traces(fig, df, x, y, sizes=None, hover=None):
         )
 
 
-def plot_map(df: pd.DataFrame, truth, units: DisplayUnits):
+def scale_markers(fig: go.Figure, scale: float) -> go.Figure:
+    """Every symbol of a map ``scale`` times as large (on screen only)."""
+    if scale != 1.0:
+        for t in fig.data:
+            size = np.asarray(t.marker.size, dtype=float) * scale
+            t.marker.size = float(size) if size.ndim == 0 else size
+    return fig
+
+
+def plot_map(df: pd.DataFrame, truth, units: DisplayUnits, scale: float = 1.0):
     fig = go.Figure()
     d = df.copy()
     d["hover"] = [
@@ -129,7 +138,13 @@ def plot_map(df: pd.DataFrame, truth, units: DisplayUnits):
             f"DBH {'at least ' if str(r.dbh_method).startswith('visible width') else ''}"
             f"{r.dbh_d:.1f} {units.dl} [{r.ci_low_d:.1f}–{r.ci_high_d:.1f}]<br>"
             if r.status not in NOT_MEASURED
-            else f"{r.message}<br>"
+            else (
+                f"DBH roughly {r.dbh_d:.0f} {units.dl} [{r.ci_low_d:.0f}–{r.ci_high_d:.0f}], "
+                "estimated from the crown<br>"
+                if r.status == STATUS_CANOPY and np.isfinite(r.dbh_d)
+                else ""
+            )
+            + f"{r.message}<br>"
         )
         + f"x {r.x:.2f} · y {r.y:.2f}<br>ground {r.ground_z:.2f} {units.ul} · DBH plane {r.bh_elevation:.2f} {units.ul}"
         + (
@@ -146,7 +161,7 @@ def plot_map(df: pd.DataFrame, truth, units: DisplayUnits):
         "x",
         "y",
         sizes=lambda s: np.clip(
-            np.nan_to_num(s.dbh * 40, nan=20 if (s.status == STATUS_CANOPY).all() else 8), 8, 40
+            20 if (s.status == STATUS_CANOPY).all() else np.nan_to_num(s.dbh * 40, nan=8), 8, 40
         ),
         hover=lambda s: "%{text}<extra></extra>",
     )
@@ -178,7 +193,7 @@ def plot_map(df: pd.DataFrame, truth, units: DisplayUnits):
         clickmode="event+select",
     )
     fig.update_yaxes(scaleanchor="x", scaleratio=1)
-    return fig
+    return scale_markers(fig, scale)
 
 
 def plot_dbh_ci(df: pd.DataFrame, truth, units: DisplayUnits):

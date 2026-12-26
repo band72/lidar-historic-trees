@@ -821,7 +821,8 @@ def process_cloud(
     trees = group_trees(pts, labels, sp.min_tree_points)
     if not trees:
         raise StageError("segment", "no tree instances found; check segment.k / segment.beta / min_z")
-    overhead = OverheadIndex(normalized, non_ground[:, 2]) if fp.reject_roof_posts else None
+    wanted = fp.reject_roof_posts or fp.canopy_fallback
+    overhead = OverheadIndex(normalized, non_ground[:, 2]) if wanted else None
     del normalized
     return fit_trees(
         trees, ground, fp, gp, keep_points=keep_points, overhead=overhead,
@@ -1312,7 +1313,9 @@ def apply_additions(
             )
             extra = dict(r.extra)
             extra["exclusion_reason"] = reason
-            out.append(replace(r, status=STATUS_ADDED, message=note, extra=extra))
+            out.append(canopy.without_estimate(
+                replace(r, extra=extra), status=STATUS_ADDED, message=note
+            ))
         else:
             out.append(r)
     return out

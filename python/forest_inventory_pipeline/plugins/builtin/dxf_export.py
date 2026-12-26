@@ -161,8 +161,13 @@ class DxfExporter(Exporter):
                 APPID, [(1000, f"tree_id={t.tree_id}"), (1000, f"status={t.status}")]
             )
             if opts["include_labels"]:
+                note = "(DBH not measured)"
+                if t.dbh_estimated:
+                    s_, u_ = (1 / 0.0254, "in") if feet else (100.0, "cm")
+                    note = (f"~{t.dbh * s_:.0f}{u_} [{t.ci_low * s_:.0f}-{t.ci_high * s_:.0f}] "
+                            "from crown, not measured")
                 msp.add_text(
-                    f"T{t.tree_id} {t.status} (DBH not measured)",
+                    f"T{t.tree_id} {t.status} {note}",
                     height=L(opts["text_height"]),
                     dxfattribs={"layer": "FIP_LABEL", "insert": (x + h, y, z)},
                 )
@@ -174,7 +179,7 @@ class DxfExporter(Exporter):
             raise ExportError(f"could not write DXF {path}: {exc}") from exc
         logger.info(
             f"DXF written: {path} ({len(fitted)} trees"
-            + (f", {len(added)} without a DBH" if added else "")
+            + (f", {len(added)} without a measured DBH" if added else "")
             + f", z_mode={opts['z_mode']}, units={unit})"
         )
         return Path(path)

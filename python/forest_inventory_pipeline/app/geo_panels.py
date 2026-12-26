@@ -10,8 +10,10 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from forest_inventory_pipeline.app.file_browser import browse
+from forest_inventory_pipeline.app.results_view import scale_markers
 from forest_inventory_pipeline.app.styles import CATEGORY_STYLE, DisplayUnits, map_category
 from forest_inventory_pipeline.errors import FIPError
+from forest_inventory_pipeline.records import STATUS_CANOPY
 
 ESRI_IMAGERY = (
     "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
@@ -55,7 +57,17 @@ def georef_rows(records, alignment) -> list[dict]:
     return rows
 
 
-def plot_satellite(rows: list[dict], satellite: bool, units: DisplayUnits):
+def symbol_scale(key: str) -> float:
+    """The slider for the size of all symbols on a map. On screen only: exports keep true sizes."""
+    return st.slider(
+        "Symbol size on the map (%)", 25, 400, 100, step=25, key=key,
+        help="Makes every symbol on the map smaller or larger. It changes only the view: "
+        "exported files, such as the DXF, keep the true trunk diameters. Moving it also resets "
+        "the map's zoom.",
+    ) / 100
+
+
+def plot_satellite(rows: list[dict], satellite: bool, units: DisplayUnits, scale: float = 1.0):
     d = pd.DataFrame(rows)
     d["dbh"] = pd.to_numeric(d["dbh"], errors="coerce")
     fig = go.Figure()
@@ -64,7 +76,8 @@ def plot_satellite(rows: list[dict], satellite: bool, units: DisplayUnits):
         sub = d[cat == key]
         if sub.empty:
             continue
-        size = np.clip(np.nan_to_num(sub.dbh * 40, nan=10), 9, 30) / 2  # half: they overlapped
+        measured = sub.dbh.where(sub.status != STATUS_CANOPY)  # an estimate must not set the size
+        size = np.clip(np.nan_to_num(measured * 40, nan=10), 9, 30) / 2  # half: they overlapped
         if style.get("rim"):  # map markers have no outline: a larger circle beneath makes one
             fig.add_trace(
                 go.Scattermap(
@@ -87,7 +100,9 @@ def plot_satellite(rows: list[dict], satellite: bool, units: DisplayUnits):
                 marker=dict(size=size, color=style["color"]),
                 text=[
                     f"<b>Tree {r.tree_id}</b> · {style['label']}<br>"
-                    + (f"DBH {units.D(r.dbh):.1f} {units.dl}<br>" if np.isfinite(r.dbh) else "")
+                    + (f"DBH {'roughly ' if r.status == STATUS_CANOPY else ''}{units.D(r.dbh):.1f} "
+                       f"{units.dl}{', estimated from the crown' if r.status == STATUS_CANOPY else ''}<br>"
+                       if np.isfinite(r.dbh) else "")
                     + f"{float(r.lat):.6f}, {float(r.lon):.6f} (± {r.position_sd_m} m)"
                     for r in sub.itertuples()
                 ],
@@ -104,10 +119,10 @@ def plot_satellite(rows: list[dict], satellite: bool, units: DisplayUnits):
             zoom=17,
         ),
     )
-    return fig
+    return scale_markers(fig, scale)
 
 
-def georef_panel(records, seg: dict, units: DisplayUnits) -> None:
+def georef_panel(records, seg: dict, units: DisplayUnits, scale: float = 1.0) -> None:
     """Latitude/longitude for the trees, a satellite map, and GPX/GeoJSON for the field."""
     from forest_inventory_pipeline import georef
 
@@ -158,7 +173,7 @@ def georef_panel(records, seg: dict, units: DisplayUnits) -> None:
             help="Imagery tiles are loaded by your browser from Esri's public service (which "
             "sees the map area you view). Off: OpenStreetMap.",
         )
-        st.plotly_chart(plot_satellite(rows, sat, units), width="stretch", theme="streamlit")
+        st.plotly_chart(plot_satellite(rows, sat, units, scale), width="stretch", theme="streamlit")
         import tempfile
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -263,9 +278,11 @@ def drive_panel(units: DisplayUnits, settings: dict | None) -> None:
             sat = st.toggle("Satellite imagery", True, key="drive_sat",
                             help="Imagery tiles are loaded by your browser from Esri's public "
                                  "service (which sees the map area you view). Off: OpenStreetMap.")
-            st.plotly_chart(plot_satellite(rows, sat, units), width="stretch", theme="streamlit")
-        cols = st.columns(3)
+            scale = symbol_scale("drive_symbol_scale")
+            st.plotly_chart(plot_satellite(rows, sat, units, scale), width="stretch", theme="streamlit")
+        cols = st.columns(4)
         for col, (name, label, mime) in zip(cols, [
+            ("trees.dxf", "Download DXF (UTM)", "image/vnd.dxf"),
             ("trees_merged.gpx", "Download trees_merged.gpx (field)", "application/gpx+xml"),
             ("field_sheet.csv", "Download field sheet", "text/csv"),
             ("trees_merged_wgs84.csv", "Download CSV (lat/lon, UTM)", "text/csv"),

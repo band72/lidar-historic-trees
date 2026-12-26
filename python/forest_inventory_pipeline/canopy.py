@@ -3,7 +3,7 @@ Rejected trunks under a tree crown: kept as low-probability trees (status ``cano
 
 A crown often hides its own trunk from the scanner, or the trunk is seen too poorly to fit. When
 no trunk can be measured but the candidate rises into a crown, a tree probably stands there. It
-gets a position to check and no DBH.
+gets a position to check and no measured DBH, only an estimate from its crown (allometry.py).
 
 Crowns are looked for only over rejected trunk candidates. Searching the whole canopy for
 crowns instead gave a wide live oak about eight of them on the 2022-03-08 drive.
@@ -17,6 +17,7 @@ from typing import Sequence
 import numpy as np
 from scipy.spatial import cKDTree
 
+from . import allometry
 from .records import STATUS_CANOPY, STATUS_FAILED, TreeRecord
 from .structures import OverheadIndex
 
@@ -88,12 +89,38 @@ def crown_over(overhead: OverheadIndex, x: float, y: float, min_height: float) -
 
 
 _SAID = "; the checks said: "
+_NO_DBH = dict(
+    dbh=float("nan"), dbh_se=float("nan"), view_sd=float("nan"), ci_low=float("nan"),
+    ci_high=float("nan"), confidence=float("nan"), ci_method="", dbh_method="",
+)
+_CROWN = ("crown_height_m", "crown_diameter_m")
+
+
+def without_estimate(r: TreeRecord, **changes) -> TreeRecord:
+    """``r`` with the crown estimate removed, for when its status changes."""
+    extra = {k: v for k, v in r.extra.items() if k not in _CROWN}
+    return replace(r, **{**_NO_DBH, "extra": extra, **changes})
+
+
+def with_estimate(r: TreeRecord, height: float, crown_diameter: float) -> TreeRecord:
+    """``r`` with the DBH its crown suggests and the range of that estimate, if it has one."""
+    e = allometry.estimate(height, crown_diameter)
+    if e is None:
+        return without_estimate(r)
+    return replace(
+        r,
+        **{**_NO_DBH, "dbh": e.dbh, "ci_low": e.low, "ci_high": e.high,
+           "confidence": allometry.CONFIDENCE, "ci_method": allometry.CI_METHOD,
+           "dbh_method": allometry.METHOD},
+        extra={**r.extra, "crown_height_m": round(height, 1),
+               "crown_diameter_m": round(crown_diameter, 1)},
+    )
 
 
 def message(reason: str, top: float) -> str:
     return (
         f"no trunk measured, kept for its crown (seen up to {top:.1f} m); "
-        f"low probability, no DBH{_SAID}{reason}"
+        f"low probability, DBH not measured{_SAID}{reason}"
     )
 
 
@@ -107,7 +134,9 @@ def drop_neighbours(records: Sequence[TreeRecord]) -> list[TreeRecord]:
     for r in records:
         if r.status == STATUS_CANOPY:
             if any(np.hypot(r.x - x, r.y - y) < MIN_SPACING for x, y in taken):
-                r = replace(r, status=STATUS_FAILED, message=r.message.split(_SAID, 1)[-1])
+                r = without_estimate(
+                    r, status=STATUS_FAILED, message=r.message.split(_SAID, 1)[-1]
+                )
             else:
                 taken.append((r.x, r.y))
         out.append(r)
@@ -130,7 +159,7 @@ def keep_crowned(
         crown = crown_over(overhead, r.x, r.y, min_height)
         if crown is not None:
             found.append((-crown.support, r.tree_id, r, crown))
-    changed = {}
+    changed, tops = {}, {}
     for _, tid, r, crown in sorted(found, key=lambda f: f[:2]):
         if any(np.hypot(r.x - x, r.y - y) < MIN_SPACING for x, y in taken):
             continue
@@ -141,4 +170,11 @@ def keep_crowned(
             message=message(r.message, crown.top),
             extra=dict(r.extra),
         )
+        tops[tid] = crown.top
+    # the crowns' sizes once all trees are known: a crown ends halfway to the next tree
+    trees = np.array(taken, dtype=float).reshape(-1, 2)
+    high = overhead.points[overhead.points[:, 2] >= 2.5] if changed else None
+    for tid, r in changed.items():
+        spread = allometry.crown_spread(high, r.x, r.y, trees)
+        changed[tid] = with_estimate(r, tops[tid], spread)
     return [changed.get(r.tree_id, r) for r in records]

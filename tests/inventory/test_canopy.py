@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from forest_inventory_pipeline import canopy, georef, merge, tiling
+from forest_inventory_pipeline import exclusions as excl
 from forest_inventory_pipeline import inventory as inv
 from forest_inventory_pipeline.errors import ParameterError
 from forest_inventory_pipeline.records import STATUS_CANOPY, TreeRecord
@@ -49,7 +50,12 @@ def statuses(records, *clouds):
 def test_a_rejected_trunk_under_a_crown_is_a_position_without_a_dbh():
     out = canopy.keep_crowned([rec()], OverheadIndex(np.vstack([leaves(), column()])))[0]
     assert out.status == STATUS_CANOPY and out.located and not out.fitted
-    assert math.isnan(out.dbh) and (out.x, out.y) == (0.0, 0.0)
+    assert (out.x, out.y) == (0.0, 0.0)
+    # an estimate from the crown (about 5 m wide, 8 m high), marked as one
+    assert out.dbh_estimated and out.dbh_method == "canopy allometry (estimate)"
+    assert out.extra["crown_diameter_m"] == pytest.approx(4.6, abs=0.7)
+    assert out.ci_low < 0.5 * out.dbh and out.ci_high > 2 * out.dbh
+    assert out.to_row()["dbh_cm"] == pytest.approx(out.dbh * 100)
     assert "low probability" in out.message and "tilt 40 deg" in out.message
 
 
@@ -190,3 +196,71 @@ def test_completing_partial_stems_still_starts_below_60_percent():
     finally:
         robust_fit._fit_window = real
     assert len(set(seen)) > 1  # taller windows were tried
+
+
+def estimated(**kw):
+    return canopy.with_estimate(rec(status=STATUS_CANOPY, **kw), 20.0, 8.0)
+
+
+def test_the_estimate_is_no_measurement():
+    r = estimated()
+    s = inv.summarize([r])
+    assert not r.fitted and math.isnan(s["mean_dbh"]) and s["basal_area_m2"] == 0
+    assert inv.airborne_crown_fit_check([r] * 9) is None
+    added = inv.apply_additions([r], {1: ""})[0]
+    assert math.isnan(added.dbh) and added.dbh_method == "" and "crown_height_m" not in added.extra
+    assert excl.from_records([r], [1])[0].dbh is None  # it must not widen the matching distance
+
+
+def test_the_estimate_is_labelled_in_the_exports(tmp_path):
+    row = {**estimated().to_row(), "lat": "30.0", "lon": "-81.0", "position_sd_m": "0.5"}
+    georef.write_outputs([row], list(row), tmp_path)
+    assert "DBH roughly 34 cm, estimated from the crown" in (tmp_path / "trees.gpx").read_text()
+    sheet = list(csv.DictReader((tmp_path / georef.FIELD_SHEET).open()))[0]
+    assert sheet["dbh_method"] == "canopy allometry (estimate)"
+
+
+def test_estimates_do_not_tie_two_runs_together():
+    def run(name, status):
+        return [merge.Tree(name, i, 30.0 + i / 10_000, -81.0, 0.3, status, 0.3 + i / 20,
+                           0.2, 0.9, "", "") for i in range(6)]
+    a, b = run("a", "ok"), run("b", STATUS_CANOPY)
+    for t in a + b:
+        t.e, t.n = 0.0, t.tree_id * 11.0
+    assert merge._tie_offset(b, a) is None
+
+
+def test_a_saved_addition_finds_a_tree_that_is_now_canopy():
+    saved = excl.Exclusion(x=0.0, y=0.0, action=excl.ADD, reason="tree")
+    matched, lost = excl.match([rec(5, 0.2, 0, STATUS_CANOPY)], [saved], action=excl.ADD)
+    assert matched == {5: "tree"} and not lost
+
+
+@pytest.mark.parametrize("status", [STATUS_CANOPY, "failed"])
+def test_a_measured_tree_beats_the_owner_tile_at_the_edge(status):
+    a, b = tiling.plan_tiles((0, 0, 40, 20), size=20, overlap=5)[:2]
+    ok = rec(1, 19.95, 5, "ok", "", dbh=0.4, inlier_ratio=0.9)
+    out = tiling.assemble([(a, [rec(1, 19.90, 5, status)]), (b, [ok])])
+    assert [(r.status, r.dbh) for r in out] == [("ok", 0.4)]
+
+
+def test_a_poorly_placed_run_keeps_its_own_separate_crowns():
+    trees = [tree("a", 1, 0.0), tree("a", 2, 4.0, STATUS_CANOPY), tree("a", 3, 8.0, STATUS_CANOPY)]
+    for t in trees:
+        t.position_sd = 2.0
+    assert len(merge.merge_trees(trees).trees) == 3
+    other = tree("b", 1, 2.0, STATUS_CANOPY)
+    out = merge.merge_trees([*trees, other])
+    assert [d["dropped"] for d in out.crowns_dropped] == ["b#1"]
+    assert out.n_input == len(out.trees) + len(out.pairs) + len(out.crowns_dropped)
+
+
+def test_the_fallback_works_with_the_roof_check_off():
+    g = np.mgrid[-8:8:0.15, -8:8:0.15].reshape(2, -1).T
+    cloud = np.vstack([np.c_[g, RNG.normal(0, 0.01, len(g))], leaves(n=20000), column(lo=0.1, n=4000)])
+    found = [
+        {r.status for r in inv.process_cloud(cloud, None, inv.GroundParams(), inv.SegmentParams(),
+                                            FitParams(reject_roof_posts=flag))}
+        for flag in (True, False)
+    ]
+    assert found[0] == found[1] and STATUS_CANOPY in found[1]

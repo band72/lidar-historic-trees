@@ -584,8 +584,8 @@ def assemble(results, margin: float = EDGE_MARGIN):
     """
     One result from the tiles' records: each tile keeps the records within ``margin`` of its
     core; records of different tiles closer than max(margin, either fitted radius) are one
-    stem, of which one is kept (the one its own tile owns, then a measured one, then the
-    better supported); ``dedupe_stems`` then removes overlapping stems; ids become 1..N.
+    stem, of which one is kept (a measured one before one without a DBH before a rejected
+    one, then the one its own tile owns, then the better supported); ``dedupe_stems`` then removes overlapping stems; ids become 1..N.
 
     :param results: [(Tile, records of that tile)] with tile-local ids.
     """
@@ -607,7 +607,8 @@ def assemble(results, margin: float = EDGE_MARGIN):
             r.extra["tile"] = t.name
             r.extra["tile_tree_id"] = int(r.tree_id)
             support = r.n_band_points * r.inlier_ratio if r.fitted else 0.0
-            cands.append((not t.owns(r.x, r.y), 0 if r.fitted else 1 if r.located else 2, -support, len(cands), r))
+            rank = 0 if r.fitted else 1 if r.located else 2
+            cands.append((rank, not t.owns(r.x, r.y), -support, len(cands), r))
     # a tree recovered by limb removal gives way to one that another tile fitted normally
     normal = [r for *_, r in cands if r.fitted and not inv.is_recovered(r)]
     cands = [

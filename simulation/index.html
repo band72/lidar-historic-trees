@@ -823,14 +823,15 @@ function fitWindow(P, f, seed, taper = false, full = false) {
   if (!row) throw new FitError("covariance is not finite; geometry is degenerate");
   let vr = 0; for (const v of S.values()) { let d = 0; for (let a = 0; a < p; a++) d += row[a] * v[a]; vr += d * d; }
   vr *= G / (G - 1) * ((nb - 1) / Math.max(nb - p, 1));
-  const half = Math.hypot(tQuantile(q, G - 1) * 2 * Math.sqrt(vr), zq * sys), warnings = [];
+  const half = Math.hypot(tQuantile(q, G - 1) * 2 * Math.sqrt(vr), zq * sys), warnings = [], notes = [];
   if (sparse) warnings.push(`sparse scan: only ${Math.round(density)} points per m^2 on the trunk (${Math.round(need)} expected); kept because it is wide, hollow and unbroken`);
   if (f.detect_root_flare) { const u = rootFlare(P, f, rnd); if (u) warnings.push(`root flare suspected: lower stem is wider than upper stem (${(u * 100).toFixed(1)} cm at 1.8 m)`); }
   if (cov < f.min_arc_coverage) warnings.push(`low arc coverage (${pct(cov)}): stem seen from one side; DBH assumes a round stem, interval widened by +/-${(zq * view * 100).toFixed(1)} cm`);
+  else if (cov < 0.6) notes.push(`seen over ${pct(cov)} of the outline: DBH assumes a round stem, interval widened by +/-${(zq * view * 100).toFixed(1)} cm for possible non-roundness`);
   if (2 * half / dbh > f.max_relative_ci_width) warnings.push(`wide CI (${pct(2 * half / dbh)} of DBH)`);
   if (ratio < f.min_inlier_ratio) warnings.push(`low inlier ratio (${pct(ratio)}): clutter or branches in ${full ? "segmented height slice" : "band"}`);
   if (!conv) warnings.push("refinement hit the iteration limit");
-  return { ...info, sparse, x: t[0], y: t[1], a: t[2], b: t[3], radius: r, dbh, lo: Math.max(dbh - half, 0), hi: dbh + half, method: "breast-height band", warnings, notes: [] };
+  return { ...info, sparse, x: t[0], y: t[1], a: t[2], b: t[3], radius: r, dbh, lo: Math.max(dbh - half, 0), hi: dbh + half, method: "breast-height band", warnings, notes };
 }
 function fitStemRaw(P, f, seed) {
   if (f.full_height_taper) {
