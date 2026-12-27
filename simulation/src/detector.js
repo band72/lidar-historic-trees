@@ -10,7 +10,7 @@ const DEFAULTS = {
   fit: {
     breast_height: 1.3, band_half_width: 0.25, min_band_points: 30, ransac_iterations: 2000, inlier_tolerance: 0.02,
     min_radius: 0.025, max_radius: 0.75, max_tilt_deg: 22.5, lsq_iterations: 50, kernel_scale: 0.03, confidence: 0.95,
-    model_sd: 0.005, dbh_offset: 0, n_sectors: 12, min_arc_coverage: 0.6, ovality_sd: 0.03, complete_partial_stems: false,
+    model_sd: 0.005, dbh_offset: 0, n_sectors: 12, min_arc_coverage: 0.4, ovality_sd: 0.03, complete_partial_stems: false,
     max_band_half_width: 0.75, full_height_taper: false, rain_retry: false, rain_cutoff_deg: 65, reject_non_stems: true, min_stem_dominance: 0.5,
     min_stem_continuity: 0.8, max_interior_fraction: 0.2, stem_check_top: 2.5, crown_slice_dominance: 0.35,
     min_top_above_breast_height: 1.0, min_dbh: 0, min_surface_density: 600, sparse_trunk_min_dbh: 0.3, adaptive_surface_density: false,
@@ -757,14 +757,15 @@ function fitWindow(P, f, seed, taper = false, full = false) {
   if (!row) throw new FitError("covariance is not finite; geometry is degenerate");
   let vr = 0; for (const v of S.values()) { let d = 0; for (let a = 0; a < p; a++) d += row[a] * v[a]; vr += d * d; }
   vr *= G / (G - 1) * ((nb - 1) / Math.max(nb - p, 1));
-  const half = Math.hypot(tQuantile(q, G - 1) * 2 * Math.sqrt(vr), zq * sys), warnings = [];
+  const half = Math.hypot(tQuantile(q, G - 1) * 2 * Math.sqrt(vr), zq * sys), warnings = [], notes = [];
   if (sparse) warnings.push(`sparse scan: only ${Math.round(density)} points per m^2 on the trunk (${Math.round(need)} expected); kept because it is wide, hollow and unbroken`);
   if (f.detect_root_flare) { const u = rootFlare(P, f, rnd); if (u) warnings.push(`root flare suspected: lower stem is wider than upper stem (${(u * 100).toFixed(1)} cm at 1.8 m)`); }
   if (cov < f.min_arc_coverage) warnings.push(`low arc coverage (${pct(cov)}): stem seen from one side; DBH assumes a round stem, interval widened by +/-${(zq * view * 100).toFixed(1)} cm`);
+  else if (cov < 0.6) notes.push(`seen over ${pct(cov)} of the outline: DBH assumes a round stem, interval widened by +/-${(zq * view * 100).toFixed(1)} cm for possible non-roundness`);
   if (2 * half / dbh > f.max_relative_ci_width) warnings.push(`wide CI (${pct(2 * half / dbh)} of DBH)`);
   if (ratio < f.min_inlier_ratio) warnings.push(`low inlier ratio (${pct(ratio)}): clutter or branches in ${full ? "segmented height slice" : "band"}`);
   if (!conv) warnings.push("refinement hit the iteration limit");
-  return { ...info, sparse, x: t[0], y: t[1], a: t[2], b: t[3], radius: r, dbh, lo: Math.max(dbh - half, 0), hi: dbh + half, method: "breast-height band", warnings, notes: [] };
+  return { ...info, sparse, x: t[0], y: t[1], a: t[2], b: t[3], radius: r, dbh, lo: Math.max(dbh - half, 0), hi: dbh + half, method: "breast-height band", warnings, notes };
 }
 function fitStemRaw(P, f, seed) {
   if (f.full_height_taper) {
@@ -774,7 +775,7 @@ function fitStemRaw(P, f, seed) {
   if (!f.complete_partial_stems) return fitWindow(P, f, seed);
   let base = null, err = null, best = null;
   try { base = fitWindow(P, f, seed); } catch (x) { if (!(x instanceof FitError)) throw x; err = x; }
-  if (base && base.coverage >= f.min_arc_coverage) return base;
+  if (base && base.coverage >= Math.max(f.min_arc_coverage, 0.6)) return base;
   const top = Math.min(f.max_band_half_width, f.breast_height - 0.2), n0 = bandOf(P, f).length;
   for (let hw = +(f.band_half_width + 0.1).toFixed(3); hw <= top + 1e-9; hw = +(hw + 0.1).toFixed(3)) {
     if (bandOf(P, f, hw).length <= 1.1 * n0) continue;

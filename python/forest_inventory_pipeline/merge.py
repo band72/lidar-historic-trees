@@ -25,7 +25,9 @@ from typing import Sequence
 
 import numpy as np
 
+from .canopy import MIN_SPACING
 from .errors import InputDataError
+from .records import STATUS_CANOPY, STATUSES_WITHOUT_DBH
 from .units import to_metres
 from .utils.rich_console import logger
 
@@ -100,11 +102,11 @@ class Tree:
 
     def quality(self) -> tuple:
         rel = (self.ci_high - self.ci_low) / self.dbh if self.dbh > 0 else math.inf
-        return (self.status == "added", self.status != "ok", self.lower_bound, rel)
+        return (self.status in STATUSES_WITHOUT_DBH, self.status != "ok", self.lower_bound, rel)
 
     def compatible(self, other: "Tree") -> bool:
         if not (math.isfinite(self.dbh) and math.isfinite(other.dbh)):
-            return True  # a reviewer-added tree has no DBH to compare
+            return True  # an added or canopy tree has no DBH to compare
         overlap = self.ci_low <= other.ci_high and other.ci_low <= self.ci_high
         close = abs(self.dbh - other.dbh) <= max(0.05, 0.25 * max(self.dbh, other.dbh))
         return overlap or close
@@ -133,7 +135,7 @@ def read_run(folder: Path, name: str | None = None) -> list[Tree]:
     out = []
     with path.open(newline="", encoding="utf-8") as fh:
         for r in csv.DictReader(fh):
-            added = r.get("status") == "added"
+            added = r.get("status") in STATUSES_WITHOUT_DBH
             if not added and (
                 r.get("status") not in ("ok", "warning") or r.get("dbh", "") in ("", "nan")
             ):
@@ -174,6 +176,7 @@ class MergeResult:
     north: bool
     n_input: int
     offsets: list[dict] = field(default_factory=list)  # per-run shifts from shared trees
+    crowns_dropped: list[dict] = field(default_factory=list)  # canopy trees beside another tree
 
 
 def _tie_offset(
@@ -185,8 +188,11 @@ def _tie_offset(
     least 5 such pairs agree with each other to within 0.75 m (median deviation), so a
     coincidence of neighbouring trees cannot shift a run.
     """
-    a = [t for t in run_trees if math.isfinite(t.dbh) and not t.lower_bound]
-    b = [t for t in kept if math.isfinite(t.dbh) and not t.lower_bound]
+    a, b = (
+        [t for t in ts if t.status not in STATUSES_WITHOUT_DBH and math.isfinite(t.dbh)
+         and not t.lower_bound]
+        for ts in (run_trees, kept)
+    )
     if len(a) < 5 or len(b) < 5:
         return None
     pa = np.array([[t.e, t.n] for t in a])
@@ -206,6 +212,10 @@ def _tie_offset(
     if spread > 0.75:
         return None
     return off, len(deltas), spread
+
+
+#: m within which a crown of a run that could not be tied may be a tree of another run
+CROWN_MAX_REACH = 5.0
 
 
 def merge_trees(
@@ -242,6 +252,7 @@ def merge_trees(
     order = sorted(by_run, key=lambda r: (quality.get(r, math.inf), -len(by_run[r])))
 
     kept: list[Tree] = []
+    crowns: list[tuple[Tree, float]] = []  # with how far away the same tree may be
     pairs, offsets = [], []
     for ri, run in enumerate(order):
         run_trees = sorted(by_run[run], key=Tree.quality)
@@ -260,6 +271,10 @@ def merge_trees(
                 offsets.append({"run": run, "shift_east_m": 0.0, "shift_north_m": 0.0,
                                 "tie_trees": 0, "note": "no shared trees to tie on"})
         for t in run_trees:
+            if t.status == STATUS_CANOPY:  # last, so that it cannot stand in for a measured tree
+                sd = 0.0 if tied else 2.5 * t.position_sd
+                crowns.append((t, min(max(MIN_SPACING, sd), CROWN_MAX_REACH)))
+                continue
             match, best = None, math.inf
             for k in kept:
                 if k.run == t.run or t.run in k.also_seen:
@@ -285,6 +300,19 @@ def merge_trees(
                               "dropped": f"{t.run}#{t.tree_id}",
                               "distance_m": round(best, 2),
                               "dbh_cm": [round(match.dbh * 100, 1), round(t.dbh * 100, 1)]})
+    dropped = []
+    for t, reach in crowns:
+        near = None
+        for k in kept:  # trees of one run are placed exactly relative to each other
+            same_run = k.run == t.run or t.run in k.also_seen
+            d = math.hypot(k.e - t.e, k.n - t.n)
+            if d < (MIN_SPACING if same_run else reach) and (near is None or d < near[0]):
+                near = (d, k)
+        if near is None:
+            kept.append(t)
+        else:
+            dropped.append({"kept": f"{near[1].run}#{near[1].tree_id}",
+                            "dropped": f"{t.run}#{t.tree_id}", "distance_m": round(near[0], 2)})
     # back to lat/lon (shifted runs moved), then the UTM grid for CAD/GIS
     pts = np.array([[t.e, t.n, 0.0] for t in kept])
     lat, lon, _ = georef.enu_to_geodetic(pts, lat0, lon0, 0.0)
@@ -294,7 +322,7 @@ def merge_trees(
     for t, ei, ni in zip(kept, e, n):
         t.e, t.n = float(ei), float(ni)
     kept.sort(key=lambda t: (-t.n, t.e))  # north to south, for a stable numbering
-    return MergeResult(kept, pairs, zone, north, len(trees), offsets)
+    return MergeResult(kept, pairs, zone, north, len(trees), offsets, dropped)
 
 
 def run_quality(folder: Path) -> float:
@@ -382,6 +410,7 @@ def write_merged(result: MergeResult, out_dir: Path, inputs: Sequence[str]) -> l
         "trees_in": result.n_input,
         "trees_out": len(result.trees),
         "duplicates_merged": len(result.pairs),
+        "crowns_beside_another_tree": result.crowns_dropped,
         "run_offsets": result.offsets,
         "pairs": result.pairs,
         "note": "DXF and utm_e/utm_n are on the UTM grid; heights are not georeferenced "

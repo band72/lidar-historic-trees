@@ -35,6 +35,7 @@ from forest_inventory_pipeline.errors import FIPError
 from forest_inventory_pipeline.plugins import load_plugins, registry
 from forest_inventory_pipeline.records import (
     STATUS_ADDED,
+    STATUS_CANOPY,
     STATUS_FAILED,
 )
 from forest_inventory_pipeline.synthetic import make_plot
@@ -45,8 +46,9 @@ from forest_inventory_pipeline.units import (
 )
 from forest_inventory_pipeline.utils import logger
 
+from forest_inventory_pipeline.app.airborne import bundle_drawings, crown_csv, crown_table, measure
 from forest_inventory_pipeline.app.file_browser import browse, load_prefs, save_pref
-from forest_inventory_pipeline.app.geo_panels import drive_panel, georef_panel
+from forest_inventory_pipeline.app.geo_panels import drive_panel, georef_panel, symbol_scale
 from forest_inventory_pipeline.app.profile_panel import profile_save_panel, section_extras, sidebar_profile
 from forest_inventory_pipeline.app.results_view import (
     records_frame,
@@ -542,6 +544,11 @@ def sidebar_units(cloud_units: str) -> DisplayUnits:
     return DisplayUnits(cloud_units)
 
 
+def _switch_to_airborne() -> None:
+    st.session_state["s_workflow"] = "airborne_screen"
+    st.toast("Airborne workflow selected: check the sidebar, then press Run tree extraction.")
+
+
 def sidebar_segmentation():
     st.sidebar.header("2 · Find trees")
     st.sidebar.caption("Slow stages: adjust, then press **Run tree extraction**.")
@@ -924,6 +931,13 @@ def sidebar_fit(mode: str = "stem_inventory") -> FitParams | None:
             ["flag", "reject", "off"], key="f_short", disabled=not trunk_check,
         )
     with s.expander("Partly seen stems"):
+        canopy_fallback = st.toggle(
+            "Use the canopy when no trunk is found",
+            key="f_canopy",
+            help="A rejected object that rises into a tree crown is kept as a low-probability "
+            "tree: a position without a DBH, drawn as a white circle and left out of DBH and "
+            "basal-area totals. At most one per 3 m, and none beside a measured tree.",
+        )
         complete = st.toggle(
             "Complete partly seen stems",
             key="f_complete",
@@ -995,6 +1009,7 @@ def sidebar_fit(mode: str = "stem_inventory") -> FitParams | None:
         ovality_sd=ovality / 100,
         complete_partial_stems=complete,
         rain_retry=rain_retry,
+        canopy_fallback=canopy_fallback,
         rain_cutoff_deg=float(rain_cut),
         reject_non_stems=trunk_check,
         reject_roof_posts=roof,
@@ -1079,39 +1094,23 @@ def stem_support_precheck(trees: dict[int, np.ndarray], fp: FitParams) -> dict:
     }
 
 
-def canopy_screen_panel(seg: dict) -> None:
-    """Show canopy segmentation candidates without presenting them as measured trees."""
-    st.subheader("Airborne canopy screening")
-    st.warning(
-        "These are height-slice clusters for review, not validated individual crowns or stem "
-        "locations. DBH is calculated in a separate stem pass when returns support it; see the "
-        "stem results below."
-    )
-    rows = []
-    for tid, points in sorted(seg["trees"].items()):
-        rows.append({
-            "candidate": tid,
-            "x": float(np.median(points[points[:, 2] >= np.percentile(points[:, 2], 98), 0])),
-            "y": float(np.median(points[points[:, 2] >= np.percentile(points[:, 2], 98), 1])),
-            "top_height_m": float(np.percentile(points[:, 2], 95)),
-            "points": len(points),
-        })
-    df = pd.DataFrame(rows)
-    if df.empty:
-        st.info("No canopy candidates were found in the selected height range.")
-        return
-    df["x_display"] = U.L(df.x)
-    df["y_display"] = U.L(df.y)
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Canopy candidates", f"{len(df):,}")
-    c2.metric("Median 95th-percentile height", f"{df.top_height_m.median():.1f} m")
-    c3.metric("Selected height range", f"{seg['sp'].min_z:.1f}–{seg['sp'].max_z:.1f} m")
+def measure_crowns(seg: dict) -> list:
+    """The run's canopy candidates measured once per run, not on every rerun."""
+    if "crowns" not in seg:
+        seg["crowns"] = measure(seg.get("trees", {}), getattr(seg.get("sp"), "max_z", np.inf))
+    return seg["crowns"]
+
+
+@st.fragment
+def _canopy_map(df: pd.DataFrame) -> None:
+    """The crown candidates; a fragment, so that the size slider redraws only this map."""
+    scale = symbol_scale("canopy_symbol_scale")
     fig = go.Figure(go.Scattergl(
         x=df.x_display,
         y=df.y_display,
         mode="markers",
         marker=dict(
-            size=np.clip(np.sqrt(df.points) * 0.25, 5, 18),
+            size=np.clip(np.sqrt(df.points) * 0.25, 5, 18) * scale,
             color=df.top_height_m,
             colorscale="Viridis",
             colorbar=dict(title="Top (m)"),
@@ -1130,20 +1129,48 @@ def canopy_screen_panel(seg: dict) -> None:
         margin=dict(l=10, r=10, t=20, b=10),
     )
     st.plotly_chart(fig, width="stretch")
-    st.dataframe(
-        df[["candidate", "x_display", "y_display", "top_height_m", "points"]].rename(
-            columns={"x_display": f"x ({U.ul})", "y_display": f"y ({U.ul})"}
-        ),
-        hide_index=True,
-        width="stretch",
+
+
+def canopy_screen_panel(seg: dict) -> None:
+    """Show canopy segmentation candidates without presenting them as measured trees."""
+    st.subheader("Airborne canopy screening")
+    st.warning(
+        "These are height-slice clusters for review, not validated individual crowns or stem "
+        "locations. DBH is calculated in a separate stem pass when returns support it; see the "
+        "stem results below."
     )
+    df = crown_table(measure_crowns(seg), U)
+    if df.empty:
+        st.info("No canopy candidates were found in the selected height range.")
+        return
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Canopy candidates", f"{len(df):,}")
+    c2.metric("Median 95th-percentile height", f"{df.top_height_m.median():.1f} m")
+    c3.metric("Selected height range", f"{seg['sp'].min_z:.1f}–{seg['sp'].max_z:.1f} m")
+    _canopy_map(df)
+    st.caption(
+        "`dbh_estimate` is worked out from height and crown width with a published equation "
+        "(Jucker et al. 2017). It is not a measurement: the true DBH of a single tree can be "
+        "0.4 to 2.4 times as large."
+    )
+    st.dataframe(crown_csv(df, U), hide_index=True, width="stretch")
     st.download_button(
         "Download canopy candidates CSV",
-        df[["candidate", "x_display", "y_display", "top_height_m", "points"]]
-        .rename(columns={"x_display": f"x_{U.unit}", "y_display": f"y_{U.unit}"})
-        .to_csv(index=False),
+        crown_csv(df, U).to_csv(index=False),
         "canopy_candidates.csv",
         "text/csv",
+    )
+
+
+def _airborne_stem_warning(records) -> str | None:
+    """Says so when the stem pass of an airborne run measured crowns instead of trunks."""
+    check = inv.airborne_crown_fit_check(records)
+    if not check:
+        return None
+    return (
+        f"{check['warning_share']:.0%} of the {check['fitted']:,} measured stems have warnings and "
+        f"their median DBH is {check['median_dbh_m'] * 100:.0f} cm. These are most likely crowns or "
+        "clutter, not trunks: do not use these diameters."
     )
 
 
@@ -1180,6 +1207,8 @@ def stem_results_panel(seg: dict) -> None:
             "their rejection reasons; this airborne cloud may not contain enough trunk returns "
             "near breast height."
         )
+    if warning := _airborne_stem_warning(records):
+        st.error(warning)
     df = pd.DataFrame([r.to_row(U.unit) for r in records])
     columns = [
         c for c in (
@@ -1208,20 +1237,8 @@ def _airborne_deliverables(seg: dict, gp: inv.GroundParams, sp: inv.SegmentParam
     """Build a complete, reproducible airborne run bundle without implying canopy/stem ID matches."""
     import yaml
 
-    canopy_rows = []
-    for candidate, points in sorted(seg.get("trees", {}).items()):
-        peak = points[:, 2] >= np.percentile(points[:, 2], 98)
-        center = np.median(points[peak, :2], axis=0)
-        canopy_rows.append({
-            "candidate": candidate,
-            f"x_{U.unit}": float(U.L(center[0])),
-            f"y_{U.unit}": float(U.L(center[1])),
-            "top_height_m": float(np.percentile(points[:, 2], 95)),
-            "points": int(len(points)),
-        })
-    canopy_df = pd.DataFrame(canopy_rows, columns=[
-        "candidate", f"x_{U.unit}", f"y_{U.unit}", "top_height_m", "points",
-    ])
+    crowns = measure_crowns(seg)
+    canopy_df = crown_csv(crown_table(crowns, U), U)
     stem_records = seg.get("stem_records") or []
     stem_df = pd.DataFrame([r.to_row(U.unit) for r in stem_records])
     fit_count = sum(r.fitted for r in stem_records)
@@ -1243,6 +1260,7 @@ def _airborne_deliverables(seg: dict, gp: inv.GroundParams, sp: inv.SegmentParam
         "dbh_fit_coverage_percent": round(100.0 * fit_count / len(stem_records), 2) if stem_records else None,
         "stem_candidates_with_minimum_breast_height_returns": band_count,
         "stem_pass_error": seg.get("stem_error") or None,
+        "stem_warning": _airborne_stem_warning(stem_records),
         "warning": "Canopy candidates and stem candidates are generated separately; their IDs do not identify the same trees.",
     }
     settings = {
@@ -1265,27 +1283,43 @@ def _airborne_deliverables(seg: dict, gp: inv.GroundParams, sp: inv.SegmentParam
         "run_summary.json": json.dumps(summary, indent=2, default=str),
         "inventory.yaml": yaml.safe_dump(settings, sort_keys=False),
     }
-    return entries, summary
+    ctx = inv.context_for(
+        seg.get("source", ""), fp, units=U.unit, crs=seg.get("crs"), crs_wkt=seg.get("crs_wkt"),
+        ground=gp,
+    )
+
+    def build() -> dict[str, bytes]:
+        """All files. Drawing thousands of trees takes seconds, so this waits for the click."""
+        files = {name: text.encode("utf-8") for name, text in entries.items()}
+        return files | bundle_drawings(stem_records, crowns, ctx)
+
+    return build, summary
 
 
 def airborne_results_save_panel(seg: dict, gp: inv.GroundParams, sp: inv.SegmentParams, fp: FitParams) -> None:
     """Offer a single portable download and a folder export for both airborne result tables."""
-    entries, summary = _airborne_deliverables(seg, gp, sp, fp)
+    build, summary = _airborne_deliverables(seg, gp, sp, fp)
     st.subheader("Complete airborne run deliverables")
     st.caption(
-        "The bundle contains canopy candidates, every stem/DBH fit attempt (including failures), "
-        "a coverage summary, and the settings used for this run."
+        "The bundle contains canopy candidates and every stem/DBH fit attempt (including failures) "
+        "as CSV, the measured stems and the crowns as DXF drawings (`stems.dxf`, "
+        "`canopy_candidates.dxf`; rejected stems are in the CSV only), a coverage summary, "
+        "and the settings used for this run."
     )
-    archive = io.BytesIO()
-    import zipfile
-    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for filename, content in entries.items():
-            zf.writestr(filename, content)
-    archive.seek(0)
+
+    def archive() -> bytes:
+        import zipfile
+
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for filename, content in build().items():
+                zf.writestr(filename, content)
+        return buffer.getvalue()
+
     st.download_button(
-        "Download complete run bundle (ZIP)", archive.getvalue(),
+        "Download complete run bundle (ZIP)", archive,
         f"airborne_run_{seg.get('run_id', 'results')}.zip", "application/zip",
-        type="primary",
+        type="primary", on_click="ignore",
     )
     with st.expander("Save all deliverables to a folder", expanded=False):
         folder = browse("output", mode="dir", pref_key="last_output_dir")
@@ -1298,8 +1332,9 @@ def airborne_results_save_panel(seg: dict, gp: inv.GroundParams, sp: inv.Segment
                     st.error(f"`{out}` already contains files. Choose a new subfolder to avoid overwriting a prior run.")
                 else:
                     out.mkdir(parents=True, exist_ok=True)
-                    for filename, content in entries.items():
-                        (out / filename).write_text(content, encoding="utf-8")
+                    with st.spinner("writing the tables and drawings…"):
+                        for filename, content in build().items():
+                            (out / filename).write_bytes(content)
                     save_pref("last_output_dir", str(folder))
                     st.success(f"Saved all deliverables to `{out}`")
                     logger.info(f"app: saved airborne run bundle {summary['run_id']} to {out}")
@@ -1989,6 +2024,14 @@ def main():
     crown_fit = inv.airborne_crown_fit_check(records)
     if crown_fit:
         st.warning(inv.airborne_suggestion(crown_fit))
+    if crown_fit or all_failed:
+        st.button(
+            "Switch to airborne canopy screening",
+            key="switch_airborne",
+            on_click=_switch_to_airborne,
+            help="Selects the airborne workflow in the sidebar. These results stay until you "
+            "press Run tree extraction.",
+        )
     summary_row(df, seg["extent"], seg.get("truth"), U)
     rejection_panel(records)
 
@@ -2003,8 +2046,9 @@ def main():
                 f"Showing {n_rejected:,} rejected candidates as red X markers. Hover for the "
                 "rejection reason; select one to inspect its points in Tree detail."
             )
+        scale = symbol_scale("symbol_scale")
         event = st.plotly_chart(
-            plot_map(df, seg.get("truth"), U),
+            plot_map(df, seg.get("truth"), U, scale),
             width="stretch",
             on_select="rerun",
             key="map",
@@ -2019,7 +2063,7 @@ def main():
                 )
         except (AttributeError, KeyError, IndexError, TypeError):
             pass
-        georef_panel(records, seg, U)
+        georef_panel(records, seg, U, scale)
         st.plotly_chart(plot_dbh_ci(df, seg.get("truth"), U), width="stretch", theme="streamlit")
         st.caption(
             f"Bars are {fp.confidence:.0%} confidence intervals ({fp.ci_method}). "
@@ -2042,7 +2086,7 @@ def main():
             ),
         )
         rec = next(r for r in records if r.tree_id == tid)
-        if rec.status in (STATUS_FAILED, STATUS_ADDED):
+        if rec.status in (STATUS_FAILED, STATUS_ADDED, STATUS_CANOPY):
             is_added = rec.status == STATUS_ADDED
             b1, b2 = st.columns([2, 3])
             if not is_added:
@@ -2063,7 +2107,7 @@ def main():
                 "GeoJSON, GPX and DXF (as a cross), without a DBH. Saved with the results in "
                 "exclusions.json and reapplied by position on later runs.",
             )
-        else:
+        if rec.status not in (STATUS_FAILED, STATUS_ADDED):
             is_excl = tid in excluded_ids(seg)
             b1, b2 = st.columns([2, 3])
             if not is_excl:

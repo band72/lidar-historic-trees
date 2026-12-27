@@ -33,9 +33,11 @@ def round_stem(rng, r=0.2, arc=2 * np.pi, n=800):
     return oval(rng, 2 * r, 0.0, 0.0, 0.0, arc, n=n)
 
 
-def test_default_flags_half_visible_stems():
+def test_half_visible_stems_pass_with_a_note_and_less_is_flagged():
     f = fit_stem(round_stem(np.random.default_rng(0), arc=np.pi), FitParams())
     assert 0.45 < f.arc_coverage < 0.6
+    assert f.status == "ok" and "round stem" in f.notes[0] and "widened" in f.notes[0]
+    f = fit_stem(round_stem(np.random.default_rng(0), arc=0.7 * np.pi), FitParams())
     assert f.status == "warning" and any("arc coverage" in w for w in f.warnings)
     assert "round stem" in f.warnings[0] and "widened" in f.warnings[0]
     assert fit_stem(round_stem(np.random.default_rng(0)), FitParams()).status == "ok"

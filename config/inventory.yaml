@@ -41,7 +41,7 @@ fit:
   max_radius: 0.75
   max_tilt_deg: 22.5
   ransac_iterations: 2000
-  min_arc_coverage: 0.6   # quality flags: stems scanned from fewer sides than this get a warning
+  min_arc_coverage: 0.4   # quality flags: stems scanned from fewer sides than this get a warning
   reject_non_stems: true       # reject shrubs, posts, walls, sparse scatter (trunk check)
   sparse_trunk_min_dbh: 0.30     # wide, hollow, unbroken trunks from this DBH (m) may be sparser (always a warning); 0 = off
   min_surface_density: 600     # points per m^2 on the seen trunk surface; ~150 for sparse scans
@@ -60,6 +60,8 @@ fit:
   roof_min_span: 0.3           # share of the 1.5 m disc around the stem the plane covers
   reject_posts: true           # lamp/sign posts: a bare shaft that ends abruptly where the scanner saw higher
   post_max_dbh: 0.20           # ... thinner than this (m); thicker ones (palms!) are left to pole_action
+  canopy_fallback: true        # no trunk measured, but the object rises into a crown: keep it as a low-probability tree without a DBH
+  canopy_min_height: 4.0       # ... when that crown reaches this height above ground (m)
   reject_walls: true           # pieces of house walls seen from one side
   trunk_ground_ring: true      # breast height above the ground 0.3-1 m around the trunk, not above the root flare
   large_tree_dbh: 0.5          # large_tree = yes at this DBH (m) or more

@@ -130,7 +130,7 @@ It fits a 2D rotation and shift (no scale; lidar odometry is metric) from the tr
 
 - `trees_wgs84.csv`: every column of `trees.csv` plus `lat`, `lon` and `position_sd_m`
 - `trees_wgs84.geojson`: measured trees as WGS84 points (RFC 7946), for any GIS or phone map app
-- `trees.gpx`: waypoints named `T12 26cm` (`T12 >=24cm` for a lower-bound DBH, `T40 added` for a tree kept by a reviewer), for a handheld GPS or a phone app (OsmAnd, Gaia GPS, SW Maps)
+- `trees.gpx`: waypoints named `T12 26cm` (`T12 >=24cm` for a lower-bound DBH, `T40 added` for a tree kept by a reviewer, `T41 canopy` for a crown without a measured trunk), for a handheld GPS or a phone app (OsmAnd, Gaia GPS, SW Maps)
 - `field_sheet.csv`: one row per tree, named as in the GPX, with blank columns `tape_dbh_cm`, `is_tree`, `species`, `notes` to fill in on site ([field check](#field-check))
 - `georef.json`: the transform, residuals and accuracy; `gnss_fixes.csv`: the fixes used
 

@@ -37,6 +37,12 @@ STATUS_EXCLUDED = "excluded"
 #: rejected by the checks, but kept as a tree by a reviewer: a position without a measured
 #: DBH. In the CSV, GeoJSON, GPX and DXF (as a marker); left out of DBH and basal-area totals
 STATUS_ADDED = "added"
+#: no trunk could be measured, but the candidate rises into a tree crown (canopy.py): a
+#: low-probability tree with a position and no measured DBH; exported and totalled like
+#: ``added``. Its ``dbh`` may hold an estimate from the crown (allometry.py), never a measurement
+STATUS_CANOPY = "canopy"
+#: trees without a measured DBH
+STATUSES_WITHOUT_DBH = (STATUS_ADDED, STATUS_CANOPY)
 
 
 @dataclass
@@ -67,7 +73,8 @@ class TreeRecord:
     ci_high: float = float("nan")
     confidence: float = float("nan")
     ci_method: str = ""
-    #: "breast-height band", or "taller window (taper)" for a completed partly seen stem
+    #: "breast-height band", "taller window (taper)" for a completed partly seen stem, or
+    #: "canopy allometry (estimate)" for a tree known by its crown only
     dbh_method: str = ""
     n_band_points: int = 0
     #: half-height of the measurement window (m); larger than the standard band when a partly
@@ -97,14 +104,19 @@ class TreeRecord:
     @property
     def fitted(self) -> bool:
         return (
-            self.status not in (STATUS_FAILED, STATUS_EXCLUDED, STATUS_ADDED)
+            self.status not in (STATUS_FAILED, STATUS_EXCLUDED, *STATUSES_WITHOUT_DBH)
             and np.isfinite(self.dbh)
         )
 
     @property
+    def dbh_estimated(self) -> bool:
+        """``dbh`` is an estimate from the crown (allometry.py), not a measurement."""
+        return self.status == STATUS_CANOPY and bool(np.isfinite(self.dbh))
+
+    @property
     def located(self) -> bool:
-        """A tree whose position goes on the map: measured, or added by a reviewer."""
-        return (self.fitted or self.status == STATUS_ADDED) and bool(np.isfinite(self.x))
+        """A tree whose position goes on the map: measured, or known without a DBH."""
+        return (self.fitted or self.status in STATUSES_WITHOUT_DBH) and bool(np.isfinite(self.x))
 
     def to_row(self, unit: str = "m") -> dict[str, Any]:
         """
@@ -125,8 +137,9 @@ class TreeRecord:
         d["axis_x"], d["axis_y"], d["axis_z"] = ax
         for key in LENGTH_FIELDS:
             d[key] = from_metres(d[key], unit)
-        d["dbh_cm"] = self.dbh * 100.0 if self.fitted else float("nan")
-        d["dbh_in"] = self.dbh / 0.0254 if self.fitted else float("nan")
+        shown = self.fitted or self.dbh_estimated
+        d["dbh_cm"] = self.dbh * 100.0 if shown else float("nan")
+        d["dbh_in"] = self.dbh / 0.0254 if shown else float("nan")
         d["length_unit"] = unit
         d.update(extra)
         return d

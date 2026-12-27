@@ -9,7 +9,7 @@ Lengths are in the output unit named in the `length_unit` column: metres by defa
 | Column | Meaning |
 |---|---|
 | `tree_id` | Tree number |
-| `status` | `ok`, `warning` (measured, but check `message`), `failed` (not measurable; see `message`), `excluded` (removed by a reviewer) or `added` (rejected by the checks but kept as a tree by a reviewer: a position without a DBH) |
+| `status` | `ok`, `warning` (measured, but check `message`), `failed` (not measurable; see `message`), `excluded` (removed by a reviewer) or `added` (rejected by the checks but kept as a tree by a reviewer: a position without a DBH) or `canopy` (no trunk measured, but it rises into a tree crown: a low-probability position whose DBH is only [estimated from the crown](how-it-works.md#no-trunk-found-use-the-canopy)) |
 | `length_unit` | `m`, `ft` or `us_ft`: the unit of every length column below |
 | `x`, `y` | Stem centre at breast height, in the input coordinate system |
 | `ground_z` | Terrain elevation under the stem |
@@ -22,7 +22,7 @@ Lengths are in the output unit named in the `length_unit` column: metres by defa
 | `confidence`, `ci_method` | Interval level and method |
 | `n_points`, `n_band_points` | Points in the stem candidate, and in the breast-height band. With a full-height tapered fit, the fit uses the candidate's 1–4 m slice while `n_band_points` still counts only breast-height returns |
 | `band_half_width` | Half-height of the breast-height window used; a full-height taper instead fits the segmented 1–4 m stem slice |
-| `dbh_method` | `breast-height band`; `taller window (taper)` for a partly seen stem completed with `--complete-partial`; `full-height taper` for the airborne fit over the 1–4 m slice; `visible width (lower bound)` for a stem seen over too little of its circumference to fix the diameter ([details](how-it-works.md), "Stems seen through a gap") |
+| `dbh_method` | `breast-height band`; `taller window (taper)` for a partly seen stem completed with `--complete-partial`; `full-height taper` for the airborne fit over the 1–4 m slice; `visible width (lower bound)` for a stem seen over too little of its circumference to fix the diameter ([details](how-it-works.md), "Stems seen through a gap"); `canopy allometry (estimate)` for a `canopy` tree: a rough value from the crown, not a measurement. `crown_height_m` and `crown_diameter_m` hold what it was worked out from |
 | `inlier_ratio` | Share of points used by the fit that fall on the fitted stem surface (breast-height band normally; full 1–4 m slice for a full-height taper) |
 | `rmse` | Fit residual (m) |
 | `arc_coverage`, `max_gap_deg` | How much of the stem circumference was scanned, and the largest unscanned gap |
@@ -59,6 +59,7 @@ Layers:
 | `FIP_LABEL` | Text such as `T12 34.2cm [33.1-35.3]` |
 | `FIP_AXIS` | Line from the ground to breast height (elevation mode only) |
 | `FIP_ADDED` | A cross at each position a reviewer added with *This is a tree* (no DBH) |
+| `FIP_CANOPY` | A grey cross at each `canopy` tree, labelled with the DBH estimated from its crown |
 
 Each DBH circle also carries extended data (XDATA, application id `FIP`): the tree id, DBH, CI, status and units. In feet the drawing's units are set to feet (or US survey feet for `us_ft`), and labels show inches. Other options: `include_ci`, `include_labels`, `include_axis`, `text_height`, `units`.
 

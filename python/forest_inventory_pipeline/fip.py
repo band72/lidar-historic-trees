@@ -531,7 +531,8 @@ def inventory(
         s = inv.summarize(records)
         logger.info(
             f"done: {s['ok']} ok, {s['warning']} warnings, {s['failed']} failed, {s['excluded']} excluded"
-            + (f", {s['added']} added by reviewer" if s["added"] else "") + "; "
+            + (f", {s['added']} added by reviewer" if s["added"] else "")
+            + (f", {s['canopy']} from the canopy only" if s["canopy"] else "") + "; "
             f"mean DBH {s['mean_dbh'] * 100:.1f} cm; basal area {s['basal_area_m2']:.2f} m^2"
         )
         why = inv.rejection_summary(records)

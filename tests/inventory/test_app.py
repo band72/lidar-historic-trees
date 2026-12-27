@@ -298,9 +298,9 @@ def test_changed_settings_table_and_keyed_controls(app):
     exp = next(e for e in app.sidebar.expander if e.label.startswith("Changed from the profile"))
     text = " ".join(m.value for m in exp.markdown)
     assert "| max tilt (°) | 22.5 | 30 |" in text
-    assert "| min arc coverage | 0.6 | 0.5 |" in text
+    assert "| min arc coverage | 0.4 | 0.5 |" in text
     next(b for b in app.sidebar.button if b.label == "↺ Reset").click().run()
-    assert next(s for s in app.sidebar.slider if s.label == "Min arc coverage").value == 0.6
+    assert next(s for s in app.sidebar.slider if s.label == "Min arc coverage").value == 0.4
     assert next(s for s in app.sidebar.slider if s.label.startswith("Ground class threshold")).value == 0.5
 
 
@@ -368,17 +368,19 @@ def test_profile_extras_never_collide_with_sidebar_fit_keywords(app):
     assert metric(app, "Trees fitted").value.split(" / ")[0] != "0"
 
 
-def test_warning_triangles_are_drawn_smaller_than_circles():
+def test_huge_trees_do_not_fill_the_map():
+    """Airborne crowns fitted as 4 m stems used to cover it; tiny trees must stay clickable."""
     import numpy as np
 
     from forest_inventory_pipeline.app.results_view import _marker_size
-    from forest_inventory_pipeline.app.styles import CATEGORY_STYLE, LOWER_BOUND, STATUS_OK, STATUS_WARNING
+    from forest_inventory_pipeline.app.styles import (
+        CATEGORY_STYLE, STATUS_OK, TREE_LOW, TREE_MODERATE,
+    )
 
     size = np.array([8.0, 24.0, 40.0])  # a tiny, a medium and a huge (>= 1 m) DBH
-    assert _marker_size(size, CATEGORY_STYLE[STATUS_OK]).tolist() == [8.0, 24.0, 40.0]
-    for key in (STATUS_WARNING, LOWER_BOUND):
-        small = _marker_size(size, CATEGORY_STYLE[key])
-        assert small.max() <= 20 and small.min() >= 6
+    for key in (STATUS_OK, TREE_LOW, TREE_MODERATE):
+        px = _marker_size(size, CATEGORY_STYLE[key])
+        assert px.min() >= 5 and px.max() <= 13 and px[0] < px[1] < px[2]
 
 
 def test_every_setting_of_an_imported_profile_reaches_the_run(app):
@@ -419,3 +421,46 @@ def test_profile_values_outside_the_sliders_do_not_break_the_app(app):
     app.run()
     next(s for s in app.sidebar.selectbox if s.label == "Site profile").set_value("Extreme").run()
     assert not app.exception
+
+
+def test_airborne_switch_and_run(app, monkeypatch):
+    from forest_inventory_pipeline import inventory as inv
+
+    crowns = dict(fitted=9, warning_share=1.0, median_dbh_m=2.4)
+    monkeypatch.setattr(inv, "airborne_crown_fit_check", lambda records: crowns)
+    app.sidebar.number_input[0].set_value(6)
+    next(b for b in app.sidebar.button if b.label == "Run tree extraction").click().run()
+    assert not app.exception
+    app.button(key="switch_airborne").click().run()
+    assert not app.exception and app.session_state["s_workflow"] == "airborne_screen"
+    next(b for b in app.sidebar.button if b.label == "Run tree extraction").click().run()
+    assert not app.exception and int(metric(app, "Canopy candidates").value) > 0
+    table = next(d.value for d in app.dataframe if "dbh_estimate_cm" in d.value)
+    assert (table.dbh_estimate_low_cm < table.dbh_estimate_cm).all()
+    assert any("do not use these diameters" in e.value for e in app.error)
+
+
+def test_a_canopy_tree_can_be_confirmed_or_excluded(app, monkeypatch):
+    from dataclasses import replace
+
+    from forest_inventory_pipeline import canopy
+    from forest_inventory_pipeline import inventory as inv
+
+    fit = inv.fit_trees
+
+    def one_canopy(*a, **kw):
+        first, *rest = fit(*a, **kw)
+        return [canopy.with_estimate(replace(first, status="canopy", message="m"), 20.0, 8.0), *rest]
+
+    monkeypatch.setattr(inv, "fit_trees", one_canopy)
+    app.sidebar.number_input[0].set_value(5)
+    app.sidebar.number_input[1].set_value(987)  # not a cached run
+    next(b for b in app.sidebar.button if b.label == "Run tree extraction").click().run()
+    assert not app.exception
+    tree = next(s for s in app.selectbox if s.label == "Tree")
+    tid = next(o for o in tree.options if "canopy" in o)
+    tree.select(tid).run()
+    n = int(tid.split(" ")[0])
+    assert app.button(key=f"toggle_excl_{n}").label == "Exclude this tree"
+    app.button(key=f"toggle_add_{n}").click().run()
+    assert not app.exception and app.button(key=f"toggle_add_{n}").label == "Not a tree after all"

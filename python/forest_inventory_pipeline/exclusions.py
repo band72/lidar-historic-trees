@@ -35,7 +35,7 @@ from typing import Iterable, Mapping, Sequence
 import numpy as np
 
 from .errors import InputDataError
-from .records import STATUS_ADDED, STATUS_EXCLUDED, STATUS_FAILED, TreeRecord
+from .records import STATUS_ADDED, STATUS_CANOPY, STATUS_EXCLUDED, STATUS_FAILED, TreeRecord
 from .utils import logger
 
 FILE_NAME = "exclusions.json"
@@ -100,7 +100,7 @@ def from_records(
                 tree_id=tid,
                 x=_finite(r.x),
                 y=_finite(r.y),
-                dbh=_finite(r.dbh),
+                dbh=None if r.dbh_estimated else _finite(r.dbh),
                 reason=str(reasons.get(tid, "")),
                 action=action,
             )
@@ -215,7 +215,8 @@ def match(
     Entries with a position match the nearest unmatched candidate whose stem centre is within
     ``tolerance`` (or the saved stem's radius, if larger), closest pairs first, so two
     neighbouring entries never claim the same tree. Entries without a position match by tree
-    id. Exclusions match measured trees; additions match rejected (failed) clusters, whose
+    id. Exclusions match measured trees; additions match clusters without a measured
+    trunk (failed or canopy), whose
     position may move more between runs, so their tolerance is doubled.
 
     :return: ``{tree_id: reason}`` of matched trees and the entries that matched nothing.
@@ -224,7 +225,10 @@ def match(
     if not exclusions:
         return {}, []
     if action == ADD:
-        candidates = [r for r in records if r.status == STATUS_FAILED and np.isfinite(r.x)]
+        candidates = [
+            r for r in records
+            if r.status in (STATUS_FAILED, STATUS_CANOPY) and np.isfinite(r.x)
+        ]
         tolerance *= 2
     else:
         candidates = [r for r in records if r.status != STATUS_FAILED and np.isfinite(r.x)]

@@ -90,8 +90,10 @@ class FitParams:
     n_bootstrap: int = 200
     bootstrap_block: Literal["sector", "point"] = "sector"
     n_sectors: int = 12
-    #: stems whose scanned arc covers less than this fraction are flagged "warning"
-    min_arc_coverage: float = 0.6
+    #: stems whose scanned arc covers less than this fraction are flagged "warning". On simulated
+    #: trunks (3 % out of round, 1-2 cm noise) the DBH has no bias and its 95 % interval holds
+    #: the true value in 92-97 % of cases at 0.40, but only in 79-93 % at 0.35.
+    min_arc_coverage: float = 0.4
     #: assumed 1-sd non-roundness of stems, (long - short) / (long + short); widens the interval
     #: of partly seen stems. An assumption: raise it for fluted or buttressed species.
     ovality_sd: float = 0.03
@@ -162,6 +164,11 @@ class FitParams:
     #: are left to pole_action: a palm's shaft looks the same.
     reject_posts: bool = True
     post_max_dbh: float = 0.20
+    #: when no trunk can be measured but the rejected candidate rises into a tree crown, keep it
+    #: as a low-probability tree without a DBH (status "canopy"; see canopy.py). Needs the
+    #: overhead cloud. The crown must reach ``canopy_min_height`` (m above ground).
+    canopy_fallback: bool = True
+    canopy_min_height: float = 4.0
     #: reject pieces of a wall: a stem seen over less than half of its circumference with a
     #: vertical plane at least 1.1 m long through its surface (OverheadIndex.wall)
     reject_walls: bool = True
@@ -283,9 +290,10 @@ class FitParams:
         require(0.0 <= self.one_sided_arc <= 1.0, "one_sided_arc must be in [0, 1]")
         require(0.0 < self.roof_layer_fraction <= 1.0, "roof_layer_fraction must be in (0, 1]")
         require(0.0 <= self.roof_min_span <= 2.0, "roof_min_span must be in [0, 2]")
-        for name in ("trunk_ground_ring", "reject_posts", "reject_walls"):
+        for name in ("trunk_ground_ring", "reject_posts", "reject_walls", "canopy_fallback"):
             require(isinstance(getattr(self, name), bool), f"{name} must be boolean")
         require(0.0 <= self.post_max_dbh <= 1.0, "post_max_dbh must be in [0, 1] m")
+        require(2.5 <= self.canopy_min_height <= 40.0, "canopy_min_height must be in [2.5, 40] m")
         require(0.0 < self.large_tree_dbh <= 5.0, "large_tree_dbh must be in (0, 5] m")
         for name in ("pole_action", "short_action"):
             require(
@@ -744,6 +752,9 @@ def trunk_features(
 
 
 #: in the message of a stem rejected by ``min_surface_density``
+#: a stem seen over less than this share of its outline gets a note, and is what
+#: ``complete_partial_stems`` tries to complete, whether or not it is flagged
+FULL_VIEW = 0.6
 TOO_SPARSE = "points per m^2 on the seen trunk surface"
 #: ``is_clear_trunk``: points per m^2 of seen surface that even a clear trunk must have
 SPARSE_MIN_DENSITY = 80.0
@@ -1188,7 +1199,7 @@ def _fit_window(
         hi = dbh + float(np.hypot(hi - dbh, sys_half))
         se = float(np.hypot(np.std(samples, ddof=1), sys_sd))
 
-    warnings = []
+    warnings, notes = [], []
     if sparse:
         warnings.append(
             f"sparse scan: only {surface_density:.0f} points per m^2 on the trunk "
@@ -1204,6 +1215,11 @@ def _fit_window(
         warnings.append(
             f"low arc coverage ({coverage:.0%}): stem seen from one side; DBH assumes a round stem, "
             f"interval widened by +/-{zq * view_sd * 100:.1f} cm for possible non-roundness"
+        )
+    elif coverage < FULL_VIEW:
+        notes.append(
+            f"seen over {coverage:.0%} of the outline: DBH assumes a round stem, interval "
+            f"widened by +/-{zq * view_sd * 100:.1f} cm for possible non-roundness"
         )
     if (hi - lo) / dbh > params.max_relative_ci_width:
         warnings.append(f"wide CI ({(hi - lo) / dbh:.0%} of DBH)")
@@ -1235,6 +1251,7 @@ def _fit_window(
         tilt_deg=tilt,
         converged=converged,
         warnings=warnings,
+        notes=notes,
         band_half_width=params.band_half_width,
         stem_dominance=dominance,
         surface_density=surface_density,
@@ -1290,7 +1307,7 @@ def _fit_stem(
     Fit one stem and compute its DBH confidence interval.
 
     With ``params.complete_partial_stems``, a stem whose arc coverage at breast height is below
-    ``params.min_arc_coverage`` (or that has too few points there) is refitted in a taller
+    60 % or ``params.min_arc_coverage`` (or that has too few points there) is refitted in a taller
     window, in 0.1 m steps up to ``max_band_half_width``, so that a scanner that saw different
     sides at different heights still yields (nearly) the whole circle. The taller fit includes
     a taper term, so the result is still the diameter at breast height. The smallest window that
@@ -1331,7 +1348,7 @@ def _fit_stem(
         base = _fit_window(points, params, seed_offset)
     except FitError as exc:
         base_error = exc
-    if base is not None and base.arc_coverage >= params.min_arc_coverage:
+    if base is not None and base.arc_coverage >= max(params.min_arc_coverage, FULL_VIEW):
         return base
 
     top = min(params.max_band_half_width, params.breast_height - 0.2)
