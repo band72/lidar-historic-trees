@@ -22,7 +22,8 @@ clean:
 # our modules (the older upstream files are not held to the lint rules)
 P = python/forest_inventory_pipeline
 LINT = $(P)/app $(P)/plugins $(P)/inventory.py $(P)/records.py $(P)/allometry.py $(P)/canopy.py $(P)/errors.py \
-       $(P)/calibration.py $(P)/synthetic.py $(P)/traits/dbh/robust_fit.py $(P)/fip.py \
+       $(P)/calibration.py $(P)/synthetic.py $(P)/traits/dbh/robust_fit.py $(P)/traits/dbh/trunk_checks.py $(P)/traits/dbh/stem_geometry.py \
+       $(P)/params.py $(P)/results.py $(P)/stem_fitting.py $(P)/fip.py \
        $(P)/georef.py $(P)/merge.py $(P)/tiling.py $(P)/profiles.py $(P)/structures.py \
        $(P)/exclusions.py $(P)/drive.py $(P)/rain.py $(P)/guards.py $(P)/rejections.py $(P)/units.py $(P)/crs.py tests/inventory plugins simulation/build.py
 

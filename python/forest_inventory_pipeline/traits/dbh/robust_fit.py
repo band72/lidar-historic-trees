@@ -58,10 +58,31 @@ import numpy as np
 from scipy import stats
 
 from ...errors import FitError, ParameterError
+from .stem_geometry import (
+    arc_coverage,
+    band_points,
+    direction,
+    jacobian,
+    residuals,
+    sector_ids,
+    surface_angles,
+)
+from .trunk_checks import (
+    TOO_SPARSE,  # noqa: F401  (part of this module's interface)
+    check_shape,
+    check_surface,
+    is_clear_trunk,  # noqa: F401
+    required_density,
+    seen_surface_density,
+    trunk_features,
+)
 
 N_PARAMS = 5
 #: view_sd = ovality_sd * DBH * VIEW_FACTOR * (1 - arc_coverage); fitted to simulated oval stems
 VIEW_FACTOR = 3.0
+#: a stem seen over less than this share of its outline gets a note, and is what
+#: ``complete_partial_stems`` tries to complete, whether or not it is flagged
+FULL_VIEW = 0.6
 
 
 @dataclass
@@ -409,53 +430,6 @@ class StemFit:
         return "warning" if self.warnings else "ok"
 
 
-# --------------------------------------------------------------------------- geometry
-
-
-def _direction(a: float, b: float) -> np.ndarray:
-    w = np.array([a, b, 1.0])
-    return w / np.linalg.norm(w)
-
-
-def residuals(theta: np.ndarray, points: np.ndarray, z_ref: float) -> np.ndarray:
-    """
-    Signed point-to-surface distances (m). Positive = outside the surface.
-
-    ``theta`` is [x0, y0, a, b, r], or [x0, y0, a, b, r, s] for a tapered stem whose radius
-    changes linearly with height: r(z) = r + s * (z - z_ref). ``r`` is always the radius at
-    ``z_ref`` (breast height), so DBH stays the diameter at breast height.
-    """
-    x0, y0, a, b, r = theta[:5]
-    d = _direction(a, b)
-    v = points - np.array([x0, y0, z_ref])
-    along = v @ d
-    perp = v - along[:, None] * d
-    rad = r + theta[5] * (points[:, 2] - z_ref) if len(theta) > 5 else r
-    return np.linalg.norm(perp, axis=1) - rad
-
-
-def jacobian(theta: np.ndarray, points: np.ndarray, z_ref: float) -> np.ndarray:
-    """Analytic d(residual)/d(theta), shape (N, len(theta))."""
-    x0, y0, a, b = theta[:4]
-    w = np.array([a, b, 1.0])
-    w_norm = np.linalg.norm(w)
-    d = w / w_norm
-    v = points - np.array([x0, y0, z_ref])
-    along = v @ d
-    perp = v - along[:, None] * d
-    rho = np.maximum(np.linalg.norm(perp, axis=1), 1e-12)
-    n_hat = perp / rho[:, None]
-    J = np.empty((len(points), len(theta)))
-    J[:, 0] = -n_hat[:, 0]
-    J[:, 1] = -n_hat[:, 1]
-    J[:, 2] = -along * n_hat[:, 0] / w_norm
-    J[:, 3] = -along * n_hat[:, 1] / w_norm
-    J[:, 4] = -1.0
-    if len(theta) > 5:
-        J[:, 5] = -(points[:, 2] - z_ref)
-    return J
-
-
 def _gm_weights(e: np.ndarray, c: float) -> np.ndarray:
     """IRLS weights of the Geman-McClure kernel."""
     c2 = c * c
@@ -652,151 +626,7 @@ def sandwich_covariance(
     return A_inv @ B @ A_inv * corr
 
 
-def sector_ids(theta: np.ndarray, points: np.ndarray, z_ref: float, n_sectors: int) -> np.ndarray:
-    ang = _angles(theta, points, z_ref)
-    return np.floor((ang + np.pi) / (2 * np.pi) * n_sectors).astype(int) % n_sectors
-
-
-# --------------------------------------------------------------------------- diagnostics
-
-
-def _angles(theta: np.ndarray, points: np.ndarray, z_ref: float) -> np.ndarray:
-    x0, y0, a, b = theta[:4]
-    d = _direction(a, b)
-    # orthonormal basis (u1, u2) of the plane perpendicular to the axis
-    ref = np.array([1.0, 0.0, 0.0]) if abs(d[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
-    u1 = np.cross(d, ref)
-    u1 /= np.linalg.norm(u1)
-    u2 = np.cross(d, u1)
-    v = points - np.array([x0, y0, z_ref])
-    return np.arctan2(v @ u2, v @ u1)
-
-
-def arc_coverage(angles: np.ndarray) -> tuple[float, float]:
-    """
-    Fraction of the circumference that was seen, and the largest empty gap in degrees.
-
-    A gap counts as *unseen* only if it is wider than the gaps that randomly placed points
-    leave anyway. For n points spread over a full circle the widest such gap is about
-    360 * (ln n + 0.58) / n degrees, so the tolerance is 360 * (ln n + 1) / n, kept between
-    10 and 60 degrees. Counting occupied 10-degree slices instead would call a sparse stem
-    seen all round (30 points: about 56 % of slices hit) "seen from one side".
-    Every large gap is subtracted, so a stem seen from two opposite sides scores about 50 %.
-    """
-    n = len(angles)
-    if n == 0:
-        return 0.0, 360.0
-    a = np.sort(np.degrees(np.asarray(angles, dtype=float)))
-    gaps = np.diff(np.concatenate([a, [a[0] + 360.0]]))
-    tol = float(np.clip(360.0 * (np.log(max(n, 2)) + 1.0) / n, 10.0, 60.0))
-    unseen = float(gaps[gaps > tol].sum())
-    return float(np.clip(1.0 - unseen / 360.0, 0.0, 1.0)), float(gaps.max())
-
-
 # --------------------------------------------------------------------------- main entry
-
-
-def trunk_features(
-    theta: np.ndarray, points: np.ndarray, params: FitParams
-) -> tuple[float, float, float]:
-    """
-    How trunk-like a fitted cluster is, from all its height-normalized points.
-
-    The check zone runs from 1.0 m up to where the crown begins (the first 10 cm slice above
-    breast height + 0.3 m in which fewer than ``crown_slice_dominance`` of the points lie on
-    the trunk surface), or ``stem_check_top`` if no crown starts below it. A vehicle- or
-    backpack-mounted lidar sees the underside of a low crown as a dense flat layer; counting
-    it as "not trunk" rejected real trees with crowns from about 2 m.
-
-    - dominance: share of points in the zone lying on the fitted surface
-      (within max(5 cm, 30 % of the radius)); shrubs, walls and foliage spread far beyond it.
-    - continuity: share of 10 cm slices of the zone holding at least max(5, 1 % of the zone's
-      surface points) surface points, and the trunk must reach the top of the zone. Low
-      shrubs, stumps and short posts stop below breast height + 0.3 m.
-    - interior: share of breast-height points inside 60 % of the radius. Scanned from
-      outside, a trunk is hollow; a foliage or shrub blob is filled.
-    """
-    r = float(theta[4])
-    e = residuals(theta, points, params.breast_height)  # signed distance to the surface
-    z = points[:, 2]
-    near = np.abs(e) < max(0.05, 0.3 * r)
-    top_cap = max(params.stem_check_top, params.breast_height + 0.5)
-    min_top = params.breast_height + 0.3
-    zone_top = top_cap
-    for lo in np.arange(1.0, top_cap - 1e-9, 0.1):
-        if lo + 0.1 <= min_top + 1e-9:
-            continue
-        m = (z >= lo) & (z < lo + 0.1)
-        if m.sum() >= 20 and near[m].mean() < params.crown_slice_dominance:
-            zone_top = float(lo)  # the crown starts here
-            break
-    zone = (z >= 1.0) & (z <= zone_top)
-    if not zone.any():
-        return 0.0, 0.0, 1.0
-    dominance = float(near[zone].mean())
-    surf_z = z[near & zone]
-    need = max(5, int(0.01 * len(surf_z)))
-    edges = np.arange(1.0, zone_top + 1e-9, 0.1)
-    counts = np.histogram(surf_z, bins=edges)[0] if len(edges) > 1 else np.array([len(surf_z)])
-    if counts.any():
-        # a sparse trunk (about 10 surface points per slice) cannot show 5 in every slice by
-        # chance; ask for 30 % of its typical slice instead, never under 3 (stumps and posts
-        # still fail: their slices above the top are empty, and the trunk must reach the top)
-        need = max(3, min(need, int(0.3 * np.median(counts[counts > 0]))))
-    continuity = float(np.mean(counts >= need))
-    if len(counts) and counts[-1] < need:  # the trunk must reach the top of the zone
-        continuity = min(continuity, max(0.0, params.min_stem_continuity - 0.01))
-    band = np.abs(z - params.breast_height) <= params.band_half_width
-    interior = float(np.mean(e[band] < -0.4 * r)) if band.any() else 1.0
-    return dominance, continuity, interior
-
-
-#: in the message of a stem rejected by ``min_surface_density``
-#: a stem seen over less than this share of its outline gets a note, and is what
-#: ``complete_partial_stems`` tries to complete, whether or not it is flagged
-FULL_VIEW = 0.6
-TOO_SPARSE = "points per m^2 on the seen trunk surface"
-#: ``is_clear_trunk``: points per m^2 of seen surface that even a clear trunk must have
-SPARSE_MIN_DENSITY = 80.0
-#: ... points inside 60 % of the radius, and just outside the surface, per m^2 of the cross
-#: section, relative to the points on the surface
-SPARSE_MAX_INSIDE = 0.25
-SPARSE_MAX_OUTSIDE = 0.5
-
-
-def is_clear_trunk(
-    theta: np.ndarray, points: np.ndarray, coverage: float, density: float, params: FitParams
-) -> bool:
-    """
-    Whether a sparsely scanned object is plainly a trunk: wide, seen over ``one_sided_arc`` or
-    more, hollow, with little just outside its surface, and with at least 5 surface points in
-    ``min_stem_continuity`` of the 10 cm slices between 1 and 2.5 m.
-
-    ``min_surface_density`` guards against scattered leaves fitted with a big circle. Those fill
-    the inside and the surroundings, which a trunk does not. On a thin trunk the scan noise
-    fills the inside as well, so this cannot be judged (hence ``sparse_trunk_min_dbh``).
-    """
-    r = float(theta[4])
-    if not params.sparse_trunk_min_dbh or 2.0 * r < params.sparse_trunk_min_dbh:
-        return False
-    if coverage < params.one_sided_arc or density < SPARSE_MIN_DENSITY:
-        return False
-    e = residuals(theta, points, params.breast_height)
-    z, tol = points[:, 2], params.inlier_tolerance
-    band, on = np.abs(z - params.breast_height) <= params.band_half_width, np.abs(e) < tol
-    surface = np.sum(band & on) / (4.0 * r * tol)  # all per area of the cross section / pi
-    inside = np.sum(band & (e < -0.4 * r)) / (0.6 * r) ** 2
-    outside = np.sum(band & (e > 0.03) & (e < 0.07)) / ((r + 0.07) ** 2 - (r + 0.03) ** 2)
-    if inside > SPARSE_MAX_INSIDE * surface or outside > SPARSE_MAX_OUTSIDE * surface:
-        return False
-    slices = np.histogram(z[on], bins=np.linspace(1.0, 2.5, 16))[0]
-    return bool(np.mean(slices >= 5) >= params.min_stem_continuity)
-
-
-def band_points(points: np.ndarray, params: FitParams) -> np.ndarray:
-    z = points[:, 2]
-    mask = np.abs(z - params.breast_height) <= params.band_half_width
-    return points[mask]
 
 
 def _fit_once(
@@ -864,7 +694,7 @@ def _vertical_fit(
     # clutter) is not a narrow strip of a stem
     if on.sum() < 10 or on.mean() < params.min_one_sided_inlier_ratio:
         return None
-    coverage, _ = arc_coverage(_angles(theta, band[on], params.breast_height))
+    coverage, _ = arc_coverage(surface_angles(theta, band[on], params.breast_height))
     return theta if coverage < params.min_fit_arc_coverage else None
 
 
@@ -955,7 +785,7 @@ def _visible_width_fit(
     return StemFit(
         center_x=float(center[0]),
         center_y=float(center[1]),
-        axis=tuple(float(v) for v in _direction(theta[2], theta[3])),
+        axis=tuple(float(v) for v in direction(theta[2], theta[3])),
         radius=width / 2.0,
         dbh=width,
         dbh_se=(hi - lo) / (2.0 * zq),
@@ -1075,74 +905,26 @@ def _fit_window(
     inlier = np.abs(e) < params.inlier_tolerance
     inlier_ratio = float(inlier.mean())
     rmse = float(np.sqrt(np.mean(e[inlier] ** 2))) if inlier.any() else float("nan")
-    angles = _angles(theta, band[inlier], params.breast_height)
+    angles = surface_angles(theta, band[inlier], params.breast_height)
     coverage, max_gap = arc_coverage(angles)
     short_arc = params.reject_non_stems and coverage < params.min_fit_arc_coverage
     dominance, continuity, interior = trunk_features(theta, points, params)
     if params.reject_non_stems:
-        problems = []
-        if dominance < params.min_stem_dominance:
-            problems.append(
-                f"only {dominance:.0%} of points between 1 m and the crown lie on the trunk surface"
-            )
-        if continuity < params.min_stem_continuity:
-            problems.append(
-                f"trunk surface continuous over only {continuity:.0%} of the height between 1 m and the crown"
-            )
-        # on a short arc "inside" is as undetermined as the circle (blobs fail the other checks)
-        if interior > params.max_interior_fraction and not short_arc:
-            problems.append(
-                f"{interior:.0%} of breast-height points fill the inside (foliage or shrub?)"
-            )
-        top = float(np.percentile(points[:, 2], 95))
-        if top < params.breast_height + params.min_top_above_breast_height:
-            problems.append(
-                f"only reaches {top:.1f} m (needs {params.breast_height + params.min_top_above_breast_height:.1f} m; low shrub or stump?)"
-            )
-        if problems:
-            raise FitError("not trunk-like: " + "; ".join(problems))
+        check_shape(points, dominance, continuity, interior, short_arc, params)
     if params.min_dbh > 0 and 2.0 * r < params.min_dbh and not short_arc:
         raise FitError(
             f"DBH {2.0 * r * 100:.1f} cm is below the minimum of {params.min_dbh * 100:.1f} cm"
         )
 
-    seen_area = max(coverage, 0.05) * np.pi * 2.0 * r * 2.0 * params.band_half_width
-    surface_density = float(inlier.sum()) / seen_area
-    density_threshold = params.min_surface_density
-    if params.adaptive_surface_density and len(band) >= 3 and density_threshold > 0:
-        from scipy.spatial import cKDTree
-
-        spacing = cKDTree(band[:, :3]).query(band[:, :3], k=2, workers=1)[0][:, 1]
-        spacing = spacing[np.isfinite(spacing) & (spacing > 1e-6)]
-        if len(spacing):
-            local_density = 1.0 / float(np.median(spacing)) ** 2
-            density_threshold = max(0.25 * density_threshold, min(density_threshold, local_density))
+    surface_density = seen_surface_density(int(inlier.sum()), coverage, r, params)
+    density_threshold = required_density(band, params)
     undetermined = ""
     sparse = False
     if params.reject_non_stems:
-        problems = []
-        if surface_density < density_threshold:
-            sparse = not full_height and is_clear_trunk(
-                theta, points, coverage, surface_density, params
-            )
-        if surface_density < density_threshold and not sparse:
-            problems.append(
-                f"only {surface_density:.0f} {TOO_SPARSE} "
-                f"(need {density_threshold:g}; sparse scatter?)"
-            )
-        if inlier_ratio < params.min_trunk_inlier_ratio:
-            problems.append(
-                f"only {inlier_ratio:.0%} of breast-height points on the fitted surface"
-            )
-        if coverage < params.one_sided_arc and inlier_ratio < params.min_one_sided_inlier_ratio:
-            # most breast-height points are off the arc: clutter, a structure or several stems,
-            # so neither the circle nor the strip's width says anything about a trunk
-            problems.append(
-                f"seen from one side ({coverage:.0%}) with only {inlier_ratio:.0%} of breast-height "
-                "points on the circle (foliage, a structure or several stems?)"
-            )
-        if problems:
-            raise FitError("not trunk-like: " + "; ".join(problems))
+        sparse = check_surface(
+            theta, points, params, coverage=coverage, inlier_ratio=inlier_ratio,
+            density=surface_density, needed=density_threshold, full_height=full_height,
+        )
         if coverage < params.min_fit_arc_coverage:
             undetermined = f"seen over only {coverage:.0%} of the circumference" + (
                 "; lean not measurable, axis assumed vertical" if assumed_vertical else ""
@@ -1232,7 +1014,7 @@ def _fit_window(
     return StemFit(
         center_x=float(x0),
         center_y=float(y0),
-        axis=tuple(float(v) for v in _direction(a, b)),
+        axis=tuple(float(v) for v in direction(a, b)),
         radius=float(r),
         dbh=float(dbh),
         dbh_se=float(se),
