@@ -32,6 +32,8 @@ const PRESET = {
   sparse: ["Sparse scan", { complete_partial_stems: true, min_surface_density: 150, adaptive_surface_density: true }], strict: ["Strict: fewer false trunks", { min_stem_dominance: 65, max_interior_fraction: 10, min_trunk_inlier_ratio: 35, min_dbh: 12, pole_action: "reject", short_action: "reject" }],
   air: ["Airborne, relaxed", { full_height_taper: true, min_surface_density: 40, reject_non_stems: false, max_tilt_deg: 30, max_radius: 90 }],
 };
+// The preset that did best on simulated scans of each area; "Optimize for environment" applies it.
+const AREA_PRESET = { forest: "sparse", park: "default", city: "strict" };
 const P = {}, DEF = {}, SPEC = {}, species = Object.fromEntries(Object.keys(SPECIES).map((k) => [k, true]));
 for (const [, sec, rows] of [...G, ...D]) for (const r of rows) { const k = r[0]; P[k] = DEF[k] = r[3]; SPEC[k] = { sec, label: r[1], t: r[2], u: r[4] || "", f: r[5] || 1 }; }
 const detKeys = D.flatMap((s) => s[2].map((r) => r[0]));
@@ -94,7 +96,7 @@ detector.onmessage = ({ data: m }) => {
   else show(m);
   if (wantDetect) { wantDetect = false; detect(); }
 };
-function detect(final = done()) { if (!world) return; if (busy) { wantDetect = true; return; } busy = true; detector.postMessage({ type: "detect", epoch, params: detParams(), final: final && flight === 0 }); }
+function detect(final = done()) { if (!world || !total) return; if (busy) { wantDetect = true; return; } busy = true; detector.postMessage({ type: "detect", epoch, params: detParams(), final: final && flight === 0 }); }
 
 // ---------------------------------------------------------------- simulation state
 let rover, drone, pathR, pathD, rs = 0, ds = 0, t = 0, spin = 0, yaw = 0, dyaw = 0, roverZ = 0, playing = true, hold = 0, nextDetect = 5, err = [0, 0], count = { rover: 0, drone: 0 }, camMode = "follow", look = "world", beams;
@@ -287,13 +289,15 @@ function profileBox() {
   f.type = "file"; f.id = "profFile"; f.accept = ".json,application/json"; f.hidden = true; f.onchange = async () => { if (f.files[0]) importProfile(await f.files[0].text()); };
   m.id = "profMsg"; m.setAttribute("role", "status"); m.textContent = profMsg; r.className = "row"; if (!embedded) r.append(btn("Export profile", exportProfile)); r.append(btn("Import profile", () => f.click()), f); p.className = "note"; m.className = "note"; d.append(h, p, n, r, m); return d;
 }
+function usePreset(q) { for (const k of detKeys) P[k] = PRESET[q][1][k] ?? DEF[k]; store.set(); buildSetup(); detect(); }
 function buildSetup() {
   const el = $("setup"), open = new Set([...el.querySelectorAll("details[open]")].map((d) => d.dataset.k)); if (!open.size && !el.children.length) open.add("Fit the trunk"); el.textContent = "";
   const sec = (title, node) => { const d = document.createElement("details"), s = document.createElement("summary"); d.dataset.k = title; d.open = open.has(title); s.textContent = title; d.append(s, node); return d; }, body = (rows) => { const b = document.createElement("div"); for (const r of rows) b.append(control(r[0])); return b; };
   const h = document.createElement("h2"); h.textContent = "Detection"; const p = document.createElement("p"); p.textContent = "Same settings as your program. Changes apply to the current scan right away; orange means changed."; el.append(h, p);
-  const pr = document.createElement("label"); pr.className = "ctl"; pr.append("Preset"); const ps = document.createElement("select"); ps.id = "preset"; ps.add(new Option("Custom", "")); for (const [k, v] of Object.entries(PRESET)) ps.add(new Option(v[0], k)); ps.value = Object.keys(PRESET).find((q) => detKeys.every((k) => P[k] === (PRESET[q][1][k] ?? DEF[k]))) || ""; ps.onchange = () => { if (!ps.value) return; for (const k of detKeys) P[k] = PRESET[ps.value][1][k] ?? DEF[k]; store.set(); buildSetup(); if (hold) stopTour(); detect(); }; pr.append(ps); el.append(pr);
+  const pr = document.createElement("label"); pr.className = "ctl"; pr.append("Preset"); const ps = document.createElement("select"); ps.id = "preset"; ps.add(new Option("Custom", "")); for (const [k, v] of Object.entries(PRESET)) ps.add(new Option(v[0], k)); ps.value = Object.keys(PRESET).find((q) => detKeys.every((k) => P[k] === (PRESET[q][1][k] ?? DEF[k]))) || ""; ps.onchange = () => { if (!ps.value) return; if (hold) stopTour(); usePreset(ps.value); }; pr.append(ps); el.append(pr);
   for (const [t, , rows] of D) el.append(sec(t, body(rows)));
-  const r = document.createElement("div"); r.className = "row"; r.append(btn("Reset detection", () => { for (const k of detKeys) P[k] = DEF[k]; store.set(); buildSetup(); detect(); }), btn("Copy as YAML", async (e) => { const b = e.target; try { await navigator.clipboard.writeText(yaml()); b.textContent = "Copied"; } catch { b.textContent = "Copy blocked"; } setTimeout(() => (b.textContent = "Copy as YAML"), 1600); })); if (!embedded) r.append(btn("Save point cloud", savePly)); el.append(r);
+  const r = document.createElement("div"); r.className = "row"; r.append(btn("Optimize for environment", () => { const q = AREA_PRESET[area]; $("tour").checked = false; usePreset(q); }), btn("Reset detection", () => { for (const k of detKeys) P[k] = DEF[k]; store.set(); buildSetup(); detect(); }), btn("Copy as YAML", async (e) => { const b = e.target; try { await navigator.clipboard.writeText(yaml()); b.textContent = "Copied"; } catch { b.textContent = "Copy blocked"; } setTimeout(() => (b.textContent = "Copy as YAML"), 1600); })); if (!embedded) r.append(btn("Save point cloud", savePly)); el.append(r);
+  const best = document.createElement("p"); best.id = "best"; best.textContent = `Best preset for this area: ${PRESET[AREA_PRESET[area]][0]}.`; el.append(best);
   el.append(profileBox());
   const h2 = document.createElement("h2"); h2.textContent = "World and vehicles"; el.append(h2);
   for (const [t, k, rows] of G) { const b = body(rows); if (k === "scene") for (const [q, s] of Object.entries(SPECIES)) if (AREAS[area].mix[q]) { const l = document.createElement("label"), i = document.createElement("input"); l.className = "ctl"; i.type = "checkbox"; i.id = "sp-" + q; i.checked = species[q]; i.oninput = () => { species[q] = i.checked; later(rebuild, 500); }; l.append(s.name, i); b.append(l); } el.append(sec(t, b)); }

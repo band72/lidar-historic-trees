@@ -121,6 +121,22 @@ def test_simulation_sliders_are_settings_of_the_program():
     assert count > 45
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
+def test_optimize_button_has_a_preset_for_every_area():
+    text = (SIM / "src" / "main.js").read_text(encoding="utf-8")
+    presets = re.search(r"^const PRESET = \{.*?^\};", text, re.M | re.S).group()
+    best = re.search(r"^const AREA_PRESET = .*;$", text, re.M).group()
+    code = f"{presets}\n{best}\nconsole.log(JSON.stringify([Object.keys(PRESET), AREA_PRESET]))"
+    names, chosen = json.loads(
+        subprocess.run(["node", "-e", code], capture_output=True, text=True, check=True).stdout
+    )
+    world = (SIM / "src" / "world.js").read_text(encoding="utf-8")
+    world = world[world.index("export const AREAS = {") :]
+    areas = re.findall(r"^  (\w+): \{", world[: world.index("\n};")], re.M)
+    assert len(areas) == 3 and set(chosen) == set(areas)
+    assert set(chosen.values()) <= set(names)
+
+
 def test_simulation_page_is_up_to_date():
     out = subprocess.run(
         [sys.executable, str(SIM / "build.py"), "--check"], capture_output=True, text=True

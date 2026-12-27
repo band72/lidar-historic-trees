@@ -13,6 +13,7 @@ It needs a graphics card with WebGL 2. Lower "Number of trees" and "Pulses per s
 |---|---|
 | Top | Area, camera (follow rover, rover eye, drone, overview, free) and view: world, no leaves, points, or the groups the clustering made |
 | Left, *Detection* | The settings of `config/inventory.yaml`. A change is applied to the points already collected. The tooltip shows the setting's name in the file |
+| Left, *Optimize for environment* | Applies the preset that did best on simulated scans of the area shown: Sparse scan for the forest, the default for the park, Strict for the city. It stops the tour |
 | Left, *World and vehicles* | Trees, species, leaf density, hills; rover size, wheels, mast, colour, route; scanner beams, range, noise, position drift; drone height, speed, swath |
 | Right | Trees found, false trunks, diameter error against the true trunks, and every trunk with the reason it was flagged or rejected. Click one to fly to it |
 | Bottom | Pause, restart, speed, and the tour of all areas (it stops when you change a detection setting after a scan) |
