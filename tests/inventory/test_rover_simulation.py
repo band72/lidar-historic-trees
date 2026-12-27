@@ -126,3 +126,26 @@ def test_simulation_page_is_up_to_date():
         [sys.executable, str(SIM / "build.py"), "--check"], capture_output=True, text=True
     )
     assert out.returncode == 0, out.stderr
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
+def test_a_simulated_scan_can_be_exported_with_its_true_trunks(tmp_path):
+    from forest_inventory_pipeline.calibration import read_reference_csv
+
+    def export(name, *more):
+        cmd = [sys.executable, str(SIM / "build.py"), "--export-cloud", str(tmp_path / name),
+               "--area", "park", "--set", "trees=6", "--set", "shrubs=0", "--set", "rate=5",
+               "--set", "pattern=loop", "--set", "useDrone=false", *more]
+        return subprocess.run(cmd, capture_output=True, text=True)
+
+    res = export("a.npy")
+    assert res.returncode == 0, res.stderr
+    points = np.load(tmp_path / "a.npy")
+    truth = read_reference_csv(tmp_path / "a_truth.csv")
+    assert len(points) > 50_000 and len(truth) == 6 and (truth[:, 2] > 0.05).all()
+    near = [(np.hypot(*(points[:, :2] - t[:2]).T) < 1.0).sum() for t in truth]
+    assert max(near) > 100  # the scan and the true trunks are in the same coordinates
+    assert export("b.npy").returncode == 0
+    np.testing.assert_array_equal(points, np.load(tmp_path / "b.npy"))
+    res = export("c.npy", "--set", "treees=3")
+    assert res.returncode != 0 and "unknown setting: treees" in res.stderr

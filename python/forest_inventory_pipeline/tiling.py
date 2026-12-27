@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import errno
 import math
+import os
+import re
 import shutil
 import tempfile
 import time
@@ -239,6 +241,48 @@ class TileSpill:
         shutil.rmtree(self.directory, ignore_errors=True)
 
 
+SPILL_PREFIX = "fip_tiles_"
+_OWNER = "owner.pid"
+SPILL_MAX_AGE = 3 * 24 * 3600.0  # s without a change, after which a tile folder is abandoned
+
+
+def _abandoned(folder: Path) -> bool:
+    """Whether the run that wrote this tile folder is gone (killed before it could clean up)."""
+    try:
+        if time.time() - folder.stat().st_mtime > SPILL_MAX_AGE:
+            return True
+        if os.name != "posix":  # there, asking whether a process lives could end it
+            return False
+        pid = int((folder / _OWNER).read_text())
+    except (OSError, ValueError):
+        return False
+    try:
+        os.kill(pid, 0)  # sends nothing, only checks
+    except ProcessLookupError:
+        return True
+    except OSError:
+        return False
+    return False
+
+
+def remove_abandoned_spills(parent: Path) -> int:
+    """Delete tile folders in ``parent`` that an interrupted run left behind (often gigabytes)."""
+    from .utils import logger
+
+    removed = 0
+    for folder in Path(parent).glob(SPILL_PREFIX + "*"):
+        if folder.is_symlink() or not folder.is_dir() or not _abandoned(folder):
+            continue
+        files = list(folder.iterdir())
+        if any(f.name != _OWNER and not re.fullmatch(r"tile_\d+\.bin", f.name) for f in files):
+            continue  # not only ours
+        shutil.rmtree(folder, ignore_errors=True)
+        removed += 1
+    if removed:
+        logger.info(f"removed {removed} temporary tile folder(s) of interrupted runs from {parent}")
+    return removed
+
+
 def spill_bytes_needed(n_points: int, size: float, overlap: float) -> int:
     """
     Upper bound on the temporary disk a partition needs: every point is written once for each
@@ -325,12 +369,14 @@ def partition_las(
     f_xy = METRES_PER_UNIT[unit]
 
     parent = Path(spill_dir) if spill_dir else Path(tempfile.gettempdir())
+    remove_abandoned_spills(parent)
     total = 0
     for p in files:
         with laspy.open(str(p)) as fh:
             total += int(fh.header.point_count)
     check_spill_space(parent, spill_bytes_needed(total, size, overlap))
-    directory = Path(tempfile.mkdtemp(prefix="fip_tiles_", dir=parent))
+    directory = Path(tempfile.mkdtemp(prefix=SPILL_PREFIX, dir=parent))
+    (directory / _OWNER).write_text(str(os.getpid()))
     name = files[0].name if len(files) == 1 else f"{len(files)} files"
     spill = TileSpill(
         directory, list(tiles), unit, z_unit, classified=True, keep_noise=keep_noise,

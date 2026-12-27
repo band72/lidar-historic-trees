@@ -391,3 +391,33 @@ def test_disk_full_while_writing_is_explained(tmp_path, monkeypatch):
     monkeypatch.setattr(tiling, "route_to_tiles", full)
     with pytest.raises(InputDataError, match="disk filled up"):
         tiling.run_tiled([path], 20.0, 6.0, GP, SP, FP)
+
+
+def test_tile_folders_of_interrupted_runs_are_removed(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    gone = subprocess.Popen([sys.executable, "-c", ""])
+    gone.wait()
+
+    def folder(name, pid=None, extra="tile_0.bin", age=0.0):
+        d = tmp_path / name
+        d.mkdir()
+        (d / extra).write_bytes(b"x")
+        if pid is not None:
+            (d / "owner.pid").write_text(str(pid))
+        if age:
+            os.utime(d, (d.stat().st_mtime - age,) * 2)
+        return d
+
+    old = 4 * 24 * 3600
+    dead = folder("fip_tiles_dead", gone.pid, age=0 if os.name == "posix" else old)
+    stale = folder("fip_tiles_stale", age=old)
+    alive = folder("fip_tiles_alive", os.getpid())
+    unknown = folder("fip_tiles_unknown")
+    foreign = folder("fip_tiles_foreign", gone.pid, extra="notes.txt", age=old)
+    other = folder("somebody_else", gone.pid, age=old)
+    assert tiling.remove_abandoned_spills(tmp_path) == 2
+    assert not dead.exists() and not stale.exists()
+    assert all(d.exists() for d in (alive, unknown, foreign, other))
