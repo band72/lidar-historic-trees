@@ -45,6 +45,19 @@ A crown often hides its own trunk. When an object is rejected but rises without 
 - **The position** is that of the object under the crown, not the middle of the crown.
 - **Check them.** On three clips of real scans it kept 90 of 274 rejected objects. Many stand at the foot of large oaks, but in a dense hedge or tree line the count is only a rough guide. None has been checked in the field.
 
+## Second look at rejected trunks
+
+The trunk checks judge everything the clustering put in one object. A real trunk can fail them because it stands in a shrub, has few points, was cut off low by the clustering, or has flat branches above it that look like a roof. With `fit.follow_shaft` (on by default; app: *Second look at rejected trunks*), a rejected object is measured once more without those checks. **Trees that already fit are not touched.** It is kept, always as a `warning` with `shaft_followed` = `yes` and the original reason in its message, when all of this holds:
+
+- **A clear circle at breast height:** seen over at least 45 % of the circumference, with half of the points on it, or over 70 % with a tenth of the points on it.
+- **A shaft above it:** in the whole scan, the same circle goes on from 0.3 to 1.7 m above breast height, without gaps, hollow, and with little beside it. Bins, stumps and shrubs end before that.
+- **A crown:** at least half of the material above 2.5 m lies away from the shaft.
+- **Not a post or a wall:** the roof, post and wall checks still apply. A stem under 20 cm also needs branches along 64 % of its shaft, and one under 12 cm gets no second look, because a lamp deep in a crown looks like a sapling.
+
+An object rejected as a roof post is kept in the same way when its trunk goes on 0.3 to 1.3 m above the "roof": a post ends there.
+
+**Tested on simulated scans with known trunks.** The limits were set on 27 scans. On nine new ones it found 535 of 540 trunks instead of 521, with 11 false trunks both times. On a real backpack map it added 3 trees to 35, and on six clips of a vehicle drive none. **None of the real ones has been checked in the field.**
+
 ## Limb removal for rejected clusters
 
 Limbs can hide a trunk from the stem fit. With `fit.rain_retry: true` (off by default; app: *Limb removal (rain)*), a cluster the stem fit rejected gets a second try without its limb points. **Trees that fit anyway are never filtered, so their DBH does not change.**

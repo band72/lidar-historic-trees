@@ -165,3 +165,33 @@ def test_a_simulated_scan_can_be_exported_with_its_true_trunks(tmp_path):
     np.testing.assert_array_equal(points, np.load(tmp_path / "b.npy"))
     res = export("c.npy", "--set", "treees=3")
     assert res.returncode != 0 and "unknown setting: treees" in res.stderr
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
+def test_simulation_follows_the_same_shafts(tmp_path):
+    from test_follow_shaft import crown, flat_layer, in_a_shrub_under_a_crown, shaft
+
+    rng = np.random.default_rng(21)
+    layer = flat_layer(rng)
+    layer = layer[np.hypot(layer[:, 0], layer[:, 1]) > 0.3]
+    scenes = [
+        np.vstack([shaft(rng, low=0.0), crown(rng)]),  # few points
+        np.vstack([shaft(rng, r=0.15, low=0.0, per_m2=2500.0), layer, crown(rng)]),  # "roof"
+        in_a_shrub_under_a_crown(rng, 0.07, branches=True),
+        in_a_shrub_under_a_crown(rng, 0.07, branches=False),  # a post
+        np.vstack([shaft(rng, r=0.12, low=0.0, high=3.4, per_m2=2500.0), flat_layer(rng)]),  # a shed post
+        np.vstack([shaft(rng, r=0.15, low=0.0, per_m2=2500.0), crown(rng)]),  # fits anyway
+    ]
+    ground = np.c_[rng.uniform(-6, 56, 150000), rng.uniform(-8, 8, 150000), rng.normal(0, 0.005, 150000)]
+    points = np.vstack([ground] + [s + [10.0 * i, 0, 0] for i, s in enumerate(scenes)])
+    points = points.astype(np.float32).astype(float)
+    places = {}
+    for on in (True, False):
+        records = inv.process_cloud(
+            points, None, inv.GroundParams(), inv.SegmentParams(), FitParams(follow_shaft=on)
+        )
+        expected = np.array(sorted([r.x, r.y, r.dbh] for r in records if r.fitted))
+        found = _javascript(points, {"follow_shaft": on}, tmp_path)
+        np.testing.assert_allclose(found[np.argsort(found[:, 0])], expected, atol=0.01)
+        places[on] = {round(x / 10) for x in expected[:, 0]}
+    assert places[False] == {5} and places[True] == {0, 1, 2, 5}

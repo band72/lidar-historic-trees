@@ -11,7 +11,7 @@ const DEFAULTS = {
     breast_height: 1.3, band_half_width: 0.25, min_band_points: 30, ransac_iterations: 2000, inlier_tolerance: 0.02,
     min_radius: 0.025, max_radius: 0.75, max_tilt_deg: 22.5, lsq_iterations: 50, kernel_scale: 0.03, confidence: 0.95,
     model_sd: 0.005, dbh_offset: 0, n_sectors: 12, min_arc_coverage: 0.4, ovality_sd: 0.03, complete_partial_stems: false,
-    max_band_half_width: 0.75, full_height_taper: false, rain_retry: false, rain_cutoff_deg: 65, reject_non_stems: true, min_stem_dominance: 0.5,
+    max_band_half_width: 0.75, full_height_taper: false, follow_shaft: true, rain_retry: false, rain_cutoff_deg: 65, reject_non_stems: true, min_stem_dominance: 0.5,
     min_stem_continuity: 0.8, max_interior_fraction: 0.2, stem_check_top: 2.5, crown_slice_dominance: 0.35,
     min_top_above_breast_height: 1.0, min_dbh: 0, min_surface_density: 600, sparse_trunk_min_dbh: 0.3, adaptive_surface_density: false,
     min_trunk_inlier_ratio: 0.2, min_fit_arc_coverage: 0.25, one_sided_arc: 0.45, min_one_sided_inlier_ratio: 0.35,
@@ -865,7 +865,30 @@ Overhead.prototype.post = function (x, y, radius) { // OverheadIndex.bare_post
   const sides = side.filter((v) => v >= 3).length; // a tree's own crown wraps it; a neighbour's reaches a lamp from one side
   const dens = (lo, hi) => core.filter((z) => z > lo && z <= hi).length / (hi - lo);
   const attached = n ? a / n : 1, end = dens(top - 0.8, top - 0.1) / Math.max(1, dens(1.6, Math.max(2, top - 0.8))), seen = far.filter((z) => z > top + 0.5).length;
-  return { top, is: top >= 2.8 && top <= 15 && attached <= 0.55 && end >= 0.5 && seen >= 100 && sides < 6 };
+  return { top, attached, is: top >= 2.8 && top <= 15 && attached <= 0.55 && end >= 0.5 && seen >= 100 && sides < 6 };
+};
+// OverheadIndex.shaft: does the circle go on as a clean, hollow shaft from lo to hi above breast height?
+Overhead.prototype.shaft = function (x, y, a, b, R, height, lo, hi, search = false) {
+  const p = this.p, up = [], dx = [], dy = [], n = Math.round((hi - lo) / 0.2);
+  for (const i of this.kd.ball([x, y], R + 0.4 + Math.hypot(a, b) * hi)) {
+    const u = p[3 * i + 2] - height;
+    if (u >= lo && u < hi) { up.push(u); dx.push(p[3 * i] - x - a * u); dy.push(p[3 * i + 1] - y - b * u); }
+  }
+  let best = [0, 0, R], most = -1; // far up, look beside the axis and for a thinner trunk
+  if (search) for (const thin of [0, 0.02, 0.04]) for (let i = -5; i <= 5; i++) for (let j = -5; j <= 5; j++) {
+    const r = Math.max(R - thin, 0.03), sx = i * 0.03, sy = j * 0.03;
+    let c = 0; for (let k = 0; k < up.length; k++) if (Math.abs(Math.hypot(dx[k] - sx, dy[k] - sy) - r) < 0.04) c++;
+    if (c > most) { most = c; best = [sx, sy, r]; }
+  }
+  const count = new Array(n).fill(0);
+  let on = 0, beside = 0, inside = 0;
+  for (let k = 0; k < up.length; k++) {
+    const e = Math.hypot(dx[k] - best[0], dy[k] - best[1]) - best[2];
+    if (Math.abs(e) < 0.04) { on++; count[Math.min(n - 1, Math.floor((up[k] - lo) / 0.2 + 1e-9))]++; }
+    if (e >= 0.04 && e < 0.14) beside++;
+    if (e < -Math.max(0.04, 0.4 * R)) inside++;
+  }
+  return on > 0 && count.filter((c) => c >= 4).length / n >= 0.8 && on / (on + beside) >= 0.75 && inside / on <= 0.1;
 };
 Overhead.prototype.wall = function (x, y, radius) { // OverheadIndex.wall
   const p = this.p, id = this.kd.ball([x, y], 1.5).filter((i) => p[3 * i + 2] < 3.5), n = id.length;
@@ -920,24 +943,43 @@ class Detector {
     if (f.split_stems) ({ trees, parent } = splitMultiStem(trees, f));
     let recs = [];
     const tryFit = (q, id, p = f) => { try { return [fitStem(q, p, id), ""]; } catch (e) { if (!(e instanceof FitError)) throw e; return [null, e.message]; } };
-    const refit = (q, id, s) => tryFit(q, id, s.sparse ? f : { ...f, sparse_trunk_min_dbh: 0 }); // refit_params in robust_fit.py
-    for (let [id, pts] of [...trees].sort((a, b) => a[0] - b[0])) {
-      let [s, reason] = tryFit(pts, id), lift = 0;
+    const refit = (q, id, s, p = f) => tryFit(q, id, s.sparse ? p : { ...p, sparse_trunk_min_dbh: 0 }); // refit_params in robust_fit.py
+    const measure = (pts, id, p) => { // _StemFitter._measure
+      let [s, reason] = tryFit(pts, id, p), lift = 0;
       const first = s && [s.x, s.y, s.radius]; // overhead checks use the first fit, as in Python
       if (s && f.trunk_ground_ring) { // heights above the ground around the trunk, not above its root flare
         const o = gr.m.idw(s.x, s.y) - ringGround(gr.m, s.x, s.y, s.radius);
         if (Math.abs(o) > 0.005 && Math.abs(o) <= 0.5) {
           const q = pts.slice(); for (let i = 2; i < q.length; i += 3) q[i] += o;
-          const [c] = refit(q, id, s);
+          const [c] = refit(q, id, s, p);
           if (c) { s = c; pts = q; lift = o; }
         }
       }
+      return { s, reason, lift, first, pts };
+    };
+    const unchecked = { ...f, reject_non_stems: false };
+    const byShaft = (pts, id) => { // _StemFitter._by_shaft: a second look at a cluster that failed the checks
+      if (!f.follow_shaft || !f.reject_non_stems || f.full_height_taper) return null;
+      const m = measure(pts, id, unchecked), s = m.s;
+      if (!s || s.coverage < f.one_sided_arc || s.inlierRatio < (s.coverage >= 0.7 ? 0.1 : 0.5)) return null;
+      if (!over.shaft(s.x, s.y, s.a, s.b, s.radius, f.breast_height, 0.3, 1.7) || !(over.column(s.x, s.y, s.radius)[1] >= 0.5)) return null;
+      if (f.reject_posts && s.dbh < 0.12) return null; // a lamp deep in a crown and a sapling look the same
+      if (f.reject_posts && s.dbh < f.post_max_dbh) { const post = over.post(s.x, s.y, s.radius); if (!post || post.attached < 0.64) return null; }
+      return m;
+    };
+    for (let [id, pts] of [...trees].sort((a, b) => a[0] - b[0])) {
+      const whole = pts;
+      let { s, reason, lift, first, pts: q0 } = measure(pts, id, f), followed = "", through = "";
+      pts = q0;
+      if (!s) { const m = byShaft(whole, id); if (m) { followed = reason; ({ s, lift, first, pts } = m); } }
       const band = bandOf(pts, f), ref = band.length ? band : pts, m = ref.length / 3;
       let x = median(Array.from({ length: m }, (_, i) => ref[3 * i])), y = median(Array.from({ length: m }, (_, i) => ref[3 * i + 1]));
       if (s) { x = s.x; y = s.y; }
       if (s && f.reject_non_stems) {
         const rc = f.reject_roof_posts ? over.roof(...first, f.breast_height + 0.5, id) : null;
-        if (rc && rc.layer >= f.roof_layer_fraction && rc.span >= f.roof_min_span) { reason = `under a roof: ${pct(rc.layer)} of the material around ${rc.height.toFixed(1)} m above it lies on one smooth plane (a post of a shed, carport or pole barn?)`; s = null; }
+        if (rc && rc.layer >= f.roof_layer_fraction && rc.span >= f.roof_min_span) { reason = `under a roof: ${pct(rc.layer)} of the material around ${rc.height.toFixed(1)} m above it lies on one smooth plane (a post of a shed, carport or pole barn?)`;
+          const lo = rc.height - f.breast_height + 0.3; // a post ends at its roof, a trunk goes on
+          if (f.follow_shaft && s.dbh >= 0.12 && over.shaft(s.x, s.y, s.a, s.b, s.radius, f.breast_height, lo, lo + 1, true)) through = reason; else s = null; }
         const post = s && f.reject_posts && s.dbh < f.post_max_dbh ? over.post(x, y, s.radius) : null;
         if (post && post.is) { reason = `a post, not a trunk: a bare shaft that ends abruptly at ${post.top.toFixed(1)} m (lamp, sign or signal post?)`; s = null; }
         if (s && f.reject_walls && s.coverage < 0.5) {
@@ -949,6 +991,7 @@ class Detector {
           if (act === "reject") { reason = "rejected: " + msg; s = null; } else if (act === "flag") s.warnings.push(msg);
         }
       }
+      if (!s && followed) reason = followed; // rejected at the second look too
       if (!s && !/^(a post|part of a wall)/.test(reason) && parent.has(id) && parent.get(id) !== id) continue; // a branch fragment split off a cluster; posts and walls stay listed
       let gz = gr.m.idw(x, y) - lift;
       if (s && f.ground_check_tolerance > 0) {
@@ -957,21 +1000,23 @@ class Detector {
           let c = null;
           if (f.correct_ground_offset) { // fit again with heights above the plane through the ground within 3 m
             const q = pts.slice(); for (let i = 2; i < q.length; i += 3) q[i] += o;
-            [c] = refit(q, id, s);
+            [c] = refit(q, id, s, followed ? unchecked : f);
           }
           if (c) { s = c; gz -= o; x = s.x; y = s.y; s.notes.push(`ground corrected by ${(-o).toFixed(2)} m to local 3 m plane`); }
           else s.warnings.push(`ground under this stem is ${Math.abs(o).toFixed(1)} m ${o < 0 ? "below" : "above"} the ground around it`);
         }
       }
-      const base = { id, x, y, gz, nPoints: pts.length / 3, pts };
+      if (s && through) s.warnings.unshift(`kept because its trunk goes on above that layer; the roof check said: ${through}`);
+      if (s && followed) s.warnings.unshift(`kept because its trunk goes on above breast height as a clean, hollow shaft up to a crown; rejected at first: ${followed}`);
+      const base = { followed: !!(s && (followed || through)), id, x, y, gz, nPoints: pts.length / 3, pts };
       recs.push(s ? { ...s, ...base, status: s.warnings.length ? "warning" : "ok", message: [...s.warnings, ...s.notes].join("; ") } : { ...base, status: "failed", message: reason });
     }
-    const fit = recs.filter((r) => r.status !== "failed").map((r) => ({ r, s: r.nBand * r.inlierRatio })).sort((a, b) => b.s - a.s), drop = new Set();
+    const fit = recs.filter((r) => r.status !== "failed").map((r) => ({ r, s: r.nBand * r.inlierRatio })).sort((a, b) => a.r.followed - b.r.followed || b.s - a.s), drop = new Set();
     fit.forEach((a, i) => { // one stem split over two clusters: keep the better supported fit
       if (drop.has(a.r.id)) return;
       for (const b of fit.slice(i + 1)) {
         const k = a.r.method.startsWith("visible") || b.r.method.startsWith("visible") ? 1.5 : 1;
-        if (!drop.has(b.r.id) && Math.hypot(a.r.x - b.r.x, a.r.y - b.r.y) < k * Math.max(a.r.dbh, b.r.dbh) / 2) drop.add(b.r.id);
+        if (!drop.has(b.r.id) && Math.hypot(a.r.x - b.r.x, a.r.y - b.r.y) < (a.r.followed !== b.r.followed ? Math.max(k * Math.max(a.r.dbh, b.r.dbh), a.r.dbh + b.r.dbh) : k * Math.max(a.r.dbh, b.r.dbh)) / 2) drop.add(b.r.id);
       }
     });
     recs = recs.filter((r) => !drop.has(r.id));

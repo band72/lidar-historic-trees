@@ -63,6 +63,7 @@ fit:
   canopy_fallback: true        # no trunk measured, but the object rises into a crown: keep it as a low-probability tree without a DBH
   canopy_min_height: 4.0       # ... when that crown reaches this height above ground (m)
   reject_walls: true           # pieces of house walls seen from one side
+  follow_shaft: true           # keep a rejected object (as a warning) whose trunk goes on up to a crown as a clean, hollow shaft
   trunk_ground_ring: true      # breast height above the ground 0.3-1 m around the trunk, not above the root flare
   large_tree_dbh: 0.5          # large_tree = yes at this DBH (m) or more
   ground_check_tolerance: 0.5  # warn when the ground under a stem is this far (m) from the ground around it; 0 = off

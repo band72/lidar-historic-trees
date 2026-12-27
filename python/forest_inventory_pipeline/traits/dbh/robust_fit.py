@@ -126,6 +126,10 @@ class FitParams:
     #: fit a single tapered stem surface to every point in the segmented 1–4 m slice.
     #: Intended for airborne scans whose breast-height band is too sparse on its own.
     full_height_taper: bool = False
+    #: measure a cluster that failed the trunk checks once more, and keep it (as a warning) when
+    #: the same circle goes on as a clean, hollow shaft well above breast height, up to a crown
+    #: (``structures.ShaftCheck``). Needs the overhead cloud. Trees that fit anyway do not change.
+    follow_shaft: bool = True
     #: give clusters the stem fit rejected a second try without their limb points (see rain.py).
     #: Trees that fit anyway are not touched; recovered ones are always warnings.
     rain_retry: bool = False
@@ -244,6 +248,7 @@ class FitParams:
 
         require(isinstance(self.full_height_taper, bool), "full_height_taper must be boolean")
         require(isinstance(self.pca_seed_filter, bool), "pca_seed_filter must be boolean")
+        require(isinstance(self.follow_shaft, bool), "follow_shaft must be boolean")
         require(isinstance(self.rain_retry, bool), "rain_retry must be boolean")
         require(
             45.0 <= self.rain_cutoff_deg <= 80.0,
@@ -421,6 +426,8 @@ class StemFit:
     interior_fraction: float = float("nan")
     #: kept by the sparse trunk rule (``FitParams.sparse_trunk_min_dbh``)
     sparse: bool = False
+    #: what the roof check said about a stem that goes on above that "roof" ("" = nothing)
+    through_layer: str = ""
     #: how the DBH was obtained: "breast-height band", "taller window (taper)" or
     #: "visible width (lower bound)" (too little of the stem seen to fix its curvature)
     dbh_method: str = "breast-height band"

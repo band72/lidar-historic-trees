@@ -72,3 +72,8 @@
 - [ ] **Field-check the recovered trunks**: They were judged by eye from their points. The limits (80 points per m², inside and outside shares) were set on these two maps. On the 2022-03-08 drive some narrow ones may be poles, and their DBH is uncertain because the points are blurred.
 - [ ] **Judge sparse trunks under 30 cm**: Scan noise fills their inside, so the hollow test cannot be used.
 - [ ] **Predict limbs (idea)**: Limbs leave a trunk at typical turns seen from above (180, about 144 or 137.5 degrees), so two confirmed limbs suggest where a third should be. Points there could support "this is a tree"; their absence should not reject one.
+
+## Second Look at Rejected Trunks (2026-12-26)
+- [x] **Keep a rejected object whose trunk goes on up to a crown (`fit.follow_shaft`, `structures.ShaftCheck`)**: On 45 simulated scans 64 more trunks were found and no more false ones; the last nine scans were made after the rule was final.
+- [ ] **Field-check the recovered trees on real scans**: 3 on the backpack map (DBH 75, 44 and 12 cm), all with few points; none on six clips of the 2022-03-08 drive.
+- [ ] **Posts with a crown around their top**: The 54 false trunks left on those 45 scans were accepted by the normal checks, not by the second look. By their size (10-16 cm) and place most are lamp and sign posts.

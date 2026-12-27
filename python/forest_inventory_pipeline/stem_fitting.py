@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import os
 import time
+from dataclasses import replace
 from typing import Callable, Sequence
 
 import numpy as np
@@ -39,12 +40,26 @@ from .params import GroundParams
 from .plugins import load_plugins, registry
 from .preprocess.height_normalization import interpolate_ground_z
 from .records import STATUS_FAILED, STATUS_OK, STATUS_WARNING, TreeRecord
-from .results import dedupe_stems, is_recovered, summarize
+from .results import dedupe_stems, summarize
 from .structures import OverheadIndex
 from .traits.dbh.robust_fit import FitParams, band_points, fit_stem, refit_params
 from .utils import logger
 
 ProgressFn = Callable[[float, str], None]
+
+#: ``fit.follow_shaft``: share of the breast-height points that must lie on the circle, and of the
+#: material above 2.5 m that must be a crown beside the shaft (``OverheadIndex.column_profile``)
+SHAFT_MIN_INLIERS = 0.5
+#: ... or this share, for a circle seen over ``SHAFT_CLEAR_ARC`` of its circumference: a trunk deep
+#: in a shrub or among low branches
+SHAFT_MIN_INLIERS_CLEAR = 0.1
+SHAFT_CLEAR_ARC = 0.7
+#: a stem thinner than ``post_max_dbh`` needs branches along this share of its shaft
+#: (``PostCheck.attached``): lamp and sign posts among trees had up to 0.60, trees from 0.67
+SHAFT_MIN_BRANCHES = 0.64
+#: thinner stems (m) get no second look: a lamp deep in a crown and a sapling look the same
+SHAFT_MIN_DBH = 0.12
+SHAFT_MIN_CROWN = 0.5
 
 
 def split_multi_stem(
@@ -244,9 +259,14 @@ def _match_hints(center_hints, trees, fit: FitParams) -> dict[int, tuple[float, 
 class _StemFitter:
     """Fits single clusters. Shared by the worker threads, so it is not changed after it is made."""
 
-    def __init__(self, ground, ground_tree, params: FitParams, gp: GroundParams, hint_for: dict):
+    def __init__(
+        self, ground, ground_tree, params: FitParams, gp: GroundParams, hint_for: dict,
+        overhead: OverheadIndex | None = None,
+    ):
         self.ground, self.ground_tree = ground, ground_tree
-        self.params, self.gp, self.hint_for = params, gp, hint_for
+        self.params, self.gp, self.hint_for, self.overhead = params, gp, hint_for, overhead
+        #: without the trunk checks, for ``_by_shaft``
+        self.unchecked = replace(params, reject_non_stems=False)
 
     def ground_z(self, x: float, y: float) -> float:
         return float(
@@ -263,20 +283,55 @@ class _StemFitter:
         # a larger step is a ditch, a wall or a hole: ground_check_tolerance deals with it
         return lift if np.isfinite(lift) and 0.005 < abs(lift) <= 0.5 else 0.0
 
-    def _measure(self, tid, pts):
+    def _measure(self, tid, pts, params: FitParams | None = None):
         """The stem fit, repeated above the ground around the trunk: (fit, lift, first circle)."""
+        params = params or self.params
         hint = self.hint_for.get(tid)
-        sf = fit_stem(pts, self.params, seed_offset=tid, center_hint=hint)
+        sf = fit_stem(pts, params, seed_offset=tid, center_hint=hint)
         first = (sf.center_x, sf.center_y, sf.radius)
-        lift = self._ground_lift(sf) if self.params.trunk_ground_ring else 0.0
+        lift = self._ground_lift(sf) if params.trunk_ground_ring else 0.0
         if lift:
             shifted = pts.copy()
             shifted[:, 2] += lift
             try:
-                sf = fit_stem(shifted, refit_params(sf, self.params), seed_offset=tid, center_hint=hint)
+                sf = fit_stem(shifted, refit_params(sf, params), seed_offset=tid, center_hint=hint)
             except FitError as exc:
                 logger.debug(f"tree {tid}: kept the fit above the unlevelled ground: {exc}")
                 lift = 0.0
+        return sf, lift, first
+
+    def _by_shaft(self, tid, pts):
+        """
+        Second look at a cluster that failed the trunk checks: (fit, lift, first circle) or None.
+
+        Those checks judge the cluster, which may be sparse, cut off low, or share its points
+        with a shrub or a low crown. The trunk itself can still be plain: a circle seen from
+        enough sides that goes on as a hollow shaft up to a crown.
+        """
+        fit, overhead = self.params, self.overhead
+        if not (fit.follow_shaft and fit.reject_non_stems) or fit.full_height_taper or overhead is None:
+            return None
+        try:
+            sf, lift, first = self._measure(tid, pts, self.unchecked)
+            rain.require_clear_view(sf, fit)
+        except FitError as exc:
+            logger.debug(f"tree {tid}: no trunk to follow either: {exc}")
+            return None
+        clear = sf.arc_coverage >= SHAFT_CLEAR_ARC
+        if sf.inlier_ratio < (SHAFT_MIN_INLIERS_CLEAR if clear else SHAFT_MIN_INLIERS):
+            return None
+        x, y = sf.center_x, sf.center_y
+        shaft = overhead.shaft(x, y, sf.axis, sf.radius, fit.breast_height)
+        crown = overhead.column_profile(x, y, sf.radius)[1]
+        if shaft is None or not shaft.is_trunk() or not crown >= SHAFT_MIN_CROWN:
+            return None
+        if fit.reject_posts and sf.dbh < SHAFT_MIN_DBH:
+            return None
+        if fit.reject_posts and sf.dbh < fit.post_max_dbh:
+            # stricter than the post check: a lamp inside another tree's crown is not one there
+            post = overhead.bare_post(x, y, sf.radius)
+            if post is None or post.attached < SHAFT_MIN_BRANCHES:
+                return None
         return sf, lift, first
 
     def _without_limbs(self, tid, pts):
@@ -299,7 +354,11 @@ class _StemFitter:
         return sf, lift, first, keep
 
     def fit(self, item):
-        """(fit or None, why it was rejected at first, ground lift, first circle, trunk points)"""
+        """
+        (fit or None, why it was rejected at first, ground lift, first circle, trunk points).
+        A fit with a reason comes from a second try: by its shaft, or, with trunk points,
+        without its limbs.
+        """
         tid, pts = item
         try:
             try:
@@ -307,6 +366,10 @@ class _StemFitter:
                 return sf, "", lift, first, None
             except FitError as exc:
                 reason = str(exc)
+            followed = self._by_shaft(tid, pts)
+            if followed is not None:
+                sf, lift, first = followed
+                return sf, reason, lift, first, None
             retry = self._without_limbs(tid, pts) if self.params.rain_retry else None
             if retry is None:
                 return None, reason, 0.0, None, None
@@ -316,12 +379,13 @@ class _StemFitter:
             logger.exception(f"tree {tid}: unexpected error during fit")
             return None, f"internal error: {type(exc).__name__}: {exc}", 0.0, None, None
 
-    def relevel(self, tid, pts, sf, off, trunk):
+    def relevel(self, tid, pts, sf, off, trunk, followed=False):
         """The fit ``off`` m above the used ground level, on the plane around the stem."""
         shifted = pts.copy()
         shifted[:, 2] += off  # shift from biased gz to local 3 m L1 plane (gz - off)
         sf = fit_stem(
-            shifted if trunk is None else shifted[trunk], refit_params(sf, self.params),
+            shifted if trunk is None else shifted[trunk],
+            refit_params(sf, self.unchecked if followed else self.params),
             seed_offset=tid, center_hint=self.hint_for.get(tid),
         )
         if trunk is not None:
@@ -372,11 +436,16 @@ def _check_surroundings(tid, sf, first, overhead: OverheadIndex | None, fit: Fit
                 f"at {rc.plane_height:.1f} m"
             )
             if rc.is_roof(fit.roof_layer_fraction, fit.roof_min_span):
-                return (
+                reason = (
                     f"under a roof: {rc.layer_fraction:.0%} of the material around "
                     f"{rc.plane_height:.1f} m above it lies on one smooth plane "
                     "(a post of a shed, carport or pole barn?)"
-                ), False, column
+                )
+                if not (fit.follow_shaft and sf.dbh >= SHAFT_MIN_DBH) or not overhead.goes_through(
+                    sf.center_x, sf.center_y, sf.axis, sf.radius, fit.breast_height, rc.plane_height
+                ):
+                    return reason, False, column
+                sf.through_layer = reason
     reason = _street_object(overhead, sf, fit)
     if reason:
         return reason, True, column
@@ -390,7 +459,7 @@ def _check_surroundings(tid, sf, first, overhead: OverheadIndex | None, fit: Fit
     return "", False, column
 
 
-def _level_on_ground(rec: TreeRecord, sf, pts, trunk, fitter: _StemFitter):
+def _level_on_ground(rec: TreeRecord, sf, pts, trunk, fitter: _StemFitter, followed: bool):
     """
     Compare the ground level used with the plane around the stem; beyond
     ``ground_check_tolerance`` fit again on that plane or warn. Returns the fit to use.
@@ -403,7 +472,7 @@ def _level_on_ground(rec: TreeRecord, sf, pts, trunk, fitter: _StemFitter):
         return sf
     if fit.correct_ground_offset:
         try:
-            sf = fitter.relevel(rec.tree_id, pts, sf, off, trunk)
+            sf = fitter.relevel(rec.tree_id, pts, sf, off, trunk, followed)
             rec.ground_z = gz - off
             rec.bh_elevation = rec.ground_z + fit.breast_height
             rec.x, rec.y = sf.center_x, sf.center_y
@@ -496,14 +565,16 @@ def fit_trees(
     parents: dict[int, int] = {}
     if fit.split_stems:
         trees, parents = split_multi_stem(trees, fit)
-    fitter = _StemFitter(ground, ground_tree, fit, gp, _match_hints(center_hints, trees, fit))
+    fitter = _StemFitter(ground, ground_tree, fit, gp, _match_hints(center_hints, trees, fit), overhead)
     records: list[TreeRecord] = []
     t0 = time.perf_counter()
     items = sorted(trees.items())
     fits = _run_fits(fitter, items, workers, progress)
 
     for (tid, pts), (sf, reason, lift, first, trunk) in zip(items, fits):
-        rejected_at_first = reason if trunk is not None else ""
+        second_try = sf is not None and bool(reason)
+        followed = second_try and trunk is None
+        rejected_at_first = reason if second_try else ""
         if lift:  # heights above the ground around the trunk
             pts = pts.copy()
             pts[:, 2] += lift
@@ -542,11 +613,24 @@ def fit_trees(
         )
         rec.extra["cluster_id"] = parents.get(tid, tid)
         if sf is not None:
-            sf = _level_on_ground(rec, sf, pts, trunk, fitter)
-        if trunk is not None:
+            through = sf.through_layer
+            sf = _level_on_ground(rec, sf, pts, trunk, fitter, followed)
+            if through:
+                rec.extra["shaft_followed"] = "yes"
+                sf.warnings.insert(
+                    0, f"kept because its trunk goes on above that layer; the roof check said: {through}"
+                )
+        if second_try:
             if sf is None:  # the second try ended as a post, a wall or a roof: still rejected
-                logger.debug(f"tree {tid}: rejected without its limb points too: {reason}")
+                logger.debug(f"tree {tid}: rejected at the second try too: {reason}")
                 reason, street = rejected_at_first, False
+            elif followed:  # by its shaft
+                rec.extra["shaft_followed"] = "yes"
+                sf.warnings.insert(
+                    0,
+                    "kept because its trunk goes on above breast height as a clean, hollow shaft "
+                    f"up to a crown; rejected at first: {rejected_at_first}",
+                )
             else:
                 rec.extra["rain_filtered"] = "yes"
                 sf.warnings.insert(
@@ -576,7 +660,10 @@ def fit_trees(
         f"fitted {s['ok']} ok, {s['warning']} with warnings, {s['canopy']} from the canopy "
         f"only, {s['failed']} failed of {s['total']} instances in {time.perf_counter() - t0:.1f}s"
     )
+    n_shaft = sum(r.fitted and "shaft_followed" in r.extra for r in records)
+    if n_shaft:
+        logger.info(f"{n_shaft} rejected clusters kept by their shaft; review them (shaft_followed)")
     if fit.rain_retry:
-        n_rain = sum(is_recovered(r) for r in records)
+        n_rain = sum(r.fitted and "rain_filtered" in r.extra for r in records)
         logger.info(f"limb removal recovered {n_rain} rejected clusters; review them (rain_filtered)")
     return records

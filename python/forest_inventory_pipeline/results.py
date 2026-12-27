@@ -42,8 +42,10 @@ from .utils import logger
 
 
 def is_recovered(record: TreeRecord) -> bool:
-    """A tree that fitted only after its limb points were removed (rain.py)."""
-    return record.fitted and record.extra.get("rain_filtered") == "yes"
+    """A tree kept by a second try: without its limb points (rain.py), or by its shaft."""
+    return record.fitted and "yes" in (
+        record.extra.get("rain_filtered"), record.extra.get("shaft_followed")
+    )
 
 
 def dedupe_stems(records: list[TreeRecord]) -> list[TreeRecord]:
@@ -51,8 +53,8 @@ def dedupe_stems(records: list[TreeRecord]) -> list[TreeRecord]:
     Drop duplicate estimates of one stem (its points were split across two clusters).
 
     Two real stems cannot overlap at breast height, so when one fitted centre lies inside
-    another fitted circle, only the estimate with more band inliers is kept. A tree recovered
-    by limb removal gives way to a normally fitted one that it overlaps at all.
+    another fitted circle, only the estimate with more band inliers is kept. A tree kept
+    by a second try gives way to a normally fitted one that it overlaps at all.
     """
     fitted = [r for r in records if r.fitted]
     if len(fitted) < 2:
