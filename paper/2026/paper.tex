@@ -5,14 +5,6 @@
 \usepackage[hidelinks]{hyperref}
 \input{numbers}
 \newcommand{\R}[1]{\ifcsname r:#1\endcsname\csname r:#1\endcsname\else\textcolor{red}{??\detokenize{#1}}\fi}
-% the 5 cm runs of the 2024 release take long; the paper leaves them out until all nine exist
-\newcommand{\fiverow}{}\newcommand{\fivetext}{}\newcommand{\fivemethod}{}
-\ifcsname r:old_5cm/all/found\endcsname
-  \renewcommand{\fiverow}{%
-    2024, 5 cm & All & \R{old_5cm/all/found}/\R{old_5cm/all/true} & \R{old_5cm/all/false} & \R{old_5cm/all/rmse_cm} & \R{old_5cm/all/bias_cm} & \R{old_5cm/all/median_abs_cm} \\}
-  \renewcommand{\fivetext}{ With the 5~cm grid its RMSE is \R{old_5cm/all/rmse_cm}~cm.}
-  \renewcommand{\fivemethod}{ Since its fit tolerance depends on the voxel size, we also run it at 5~cm.}
-\fi
 \newcommand{\set}[1]{\texttt{\small #1}}
 \newcommand{\pct}{\,\%}
 \graphicspath{{./}{../../docs/real_data/2022-03-08_drive/}{../../docs/real_data/2022-03-08_ouster_segment/}{../../simulation/}}
@@ -24,7 +16,7 @@
 \maketitle
 
 \begin{abstract}
-A tree inventory made from mobile LiDAR scans is only useful if the objects in it are trees and if the user can tell a good diameter from a poor one. The open-source pipeline of Malladi et al.\ (ICRA 2024) segments trees by point density and fits a cylinder to every segment. It assumes that each segment is a tree, and it reports a diameter at breast height (DBH) without an uncertainty. We extend it in three ways. First, a robust fit of a leaning cylinder in a narrow band at breast height, with the height taken from the ground around the trunk, replaces the fit to the whole lower stem. Second, every DBH gets a confidence interval that allows for correlated points and for the part of the trunk the scanner did not see. Third, each fitted object must pass geometric checks that reject shrubs, walls, lamp posts and the posts of sheds, and each rejection states its reason. On nine simulated scans with \R{new_default/all/true} known trunks, none of which was used to develop the method, it finds \R{new_default/all/recall}\pct{} of the trunks with a DBH error (RMSE) of \R{new_default/all/rmse_cm}~cm. The 2024 release finds \R{old_15cm/all/recall}\pct{} with an error of \R{old_15cm/all/rmse_cm}~cm. On a real 11-minute drive, inspection of the results led to the checks themselves: most of the objects first measured were not trees. No tape measurements exist for that drive, so accuracy on real trunks remains to be shown.
+A tree inventory made from mobile LiDAR scans is only useful if the objects in it are trees and if the user can tell a good diameter from a poor one. The open-source pipeline of Malladi et al.\ (ICRA 2024) segments trees by point density and fits a cylinder to every segment. It assumes that each segment is a tree, and it reports a diameter at breast height (DBH) without an uncertainty. We extend it in three ways. First, a robust fit of a leaning cylinder in a narrow band at breast height, with the height taken from the ground around the trunk, replaces the fit to the whole lower stem. Second, every DBH gets a confidence interval that allows for correlated points and for the part of the trunk the scanner did not see. Third, each fitted object must pass geometric checks that reject shrubs, walls, lamp posts and the posts of sheds, and each rejection states its reason. On nine simulated scans with \R{new_default/all/true} known trunks, none of which was used to develop the method, it finds \R{new_default/all/recall}\pct{} of the trunks with a DBH error (RMSE) of \R{new_default/all/rmse_cm}~cm. It reports \R{new_default/all/false} false trunks. With its published settings, the 2024 release finds \R{old_15cm/all/recall}\pct{} with \R{old_15cm/all/false} false trunks and an error of \R{old_15cm/all/rmse_cm}~cm. With a finer grid it finds \R{old_5cm/all/recall}\pct{}, but reports \R{old_5cm/all/false} false trunks. On a real 11-minute drive, inspection of the results led to the checks themselves: most of the objects first measured were not trees. No tape measurements exist for that drive, so accuracy on real trunks remains to be shown.
 \end{abstract}
 
 \section{Introduction}
@@ -172,7 +164,7 @@ For a single tree the true value may be 0.4 to 2.4 times this estimate. It is re
 
 \emph{Data.} The simulator traces every laser pulse against trunks, limbs, leaf cards, ground and street objects. A rover carries a 64-beam scanner 1.45~m above the ground (28,000 pulses/s, 0.8~cm range noise, 1~cm position drift), and a drone flies 36~m above the ground (14,000 pulses/s, up to three returns). A site measures $64\times64$~m. The \emph{forest} has 115 trees in five species, the \emph{park} 38, and the \emph{city} up to 34 along streets with lamps, signs, cars and house walls. We made three random layouts of each, with \R{new_default/all/true} trunks in total. These layouts were made for this paper. Earlier layouts from the same simulator were used to develop the post and wall checks and to choose the presets below.
 
-\emph{Methods.} The 2024 release runs with its published settings, which include a 15~cm voxel grid.\fivemethod{} Our program runs with its defaults. An output counts as found when it is within 0.6~m of a true trunk, one to one. All other outputs with a DBH count as false.
+\emph{Methods.} The 2024 release runs with its published settings, which include a 15~cm voxel grid. Since its fit tolerance depends on the voxel size, we also run it at 5~cm. Our program runs with its defaults. An output counts as found when it is within 0.6~m of a true trunk, one to one. All other outputs with a DBH count as false.
 
 \begin{table}[t]
   \caption{Nine simulated scans, \R{new_default/all/true} true trunks. DBH errors are over the trunks each method found.}
@@ -187,7 +179,7 @@ For a single tree the true value may be 0.4 to 2.4 times this estimate. It is re
     2024, 15 cm & Forest & \R{old_15cm/forest/found}/\R{old_15cm/forest/true} & \R{old_15cm/forest/false} & \R{old_15cm/forest/rmse_cm} & \R{old_15cm/forest/bias_cm} & \R{old_15cm/forest/median_abs_cm} \\
     & Park & \R{old_15cm/park/found}/\R{old_15cm/park/true} & \R{old_15cm/park/false} & \R{old_15cm/park/rmse_cm} & \R{old_15cm/park/bias_cm} & \R{old_15cm/park/median_abs_cm} \\
     & City & \R{old_15cm/city/found}/\R{old_15cm/city/true} & \R{old_15cm/city/false} & \R{old_15cm/city/rmse_cm} & \R{old_15cm/city/bias_cm} & \R{old_15cm/city/median_abs_cm} \\
-    \fiverow
+    2024, 5 cm & All & \R{old_5cm/all/found}/\R{old_5cm/all/true} & \R{old_5cm/all/false} & \R{old_5cm/all/rmse_cm} & \R{old_5cm/all/bias_cm} & \R{old_5cm/all/median_abs_cm} \\
     \midrule
     This work & Forest & \R{new_default/forest/found}/\R{new_default/forest/true} & \R{new_default/forest/false} & \R{new_default/forest/rmse_cm} & \R{new_default/forest/bias_cm} & \R{new_default/forest/median_abs_cm} \\
     & Park & \R{new_default/park/found}/\R{new_default/park/true} & \R{new_default/park/false} & \R{new_default/park/rmse_cm} & \R{new_default/park/bias_cm} & \R{new_default/park/median_abs_cm} \\
@@ -196,7 +188,7 @@ For a single tree the true value may be 0.4 to 2.4 times this estimate. It is re
   \end{tabular}
 \end{table}
 
-\emph{Results.} Table~\ref{tab:main} and Fig.~\ref{fig:dbh} compare the two. Our program finds \R{new_default/all/found} of \R{new_default/all/true} trunks and reports \R{new_default/all/false} false ones. The 2024 release finds \R{old_15cm/all/found} and reports \R{old_15cm/all/false}. Its diameters have a bias of \R{old_15cm/all/bias_cm}~cm. Too small a value is expected for a cylinder fitted to a tapering stem between 1 and 4~m.\fivetext{} This comparison favours our program in one respect: we developed it on scans from the same simulator, while the 2024 release was tuned for real forest plots.
+\emph{Results.} Table~\ref{tab:main} and Fig.~\ref{fig:dbh} compare the two. Our program finds \R{new_default/all/found} of \R{new_default/all/true} trunks and reports \R{new_default/all/false} false ones. The 2024 release finds \R{old_15cm/all/found} and reports \R{old_15cm/all/false}. Its diameters have a bias of \R{old_15cm/all/bias_cm}~cm. Too small a value is expected for a cylinder fitted to a tapering stem between 1 and 4~m. With the 5~cm grid the release finds \R{old_5cm/all/found} trunks, more than our program, but it also reports \R{old_5cm/all/false} false ones, and its RMSE is still \R{old_5cm/all/rmse_cm}~cm. Most trunks it misses at 15~cm are thus lost to the coarse grid. The lasting gains of our program are the short list of false trunks and the diameter, not the number of trunks found. This comparison favours our program in one respect: we developed it on scans from the same simulator, while the 2024 release was tuned for real forest plots.
 
 \begin{figure}[t]
   \centering
@@ -275,7 +267,7 @@ These are checks of plausibility. No trunk on this site has been taped, so we ma
 
 \section{Conclusion}
 
-We extended a density-based tree segmentation into an inventory that checks its own entries. A robust fit at a corrected breast height gave a DBH error of \R{new_default/all/rmse_cm}~cm on new simulated scans, against \R{old_15cm/all/rmse_cm}~cm for the 2024 release. The object checks cut the false trunks from \R{new_no_checks/all/false} to \R{new_default/all/false} at the cost of 16 real ones. Every entry has an interval, and every rejection has a reason that a person can review. Whether the accuracy carries over to real trunks must be shown with a tape measure, and the program includes the calibration for that.
+We extended a density-based tree segmentation into an inventory that checks its own entries. A robust fit at a corrected breast height gave a DBH error of \R{new_default/all/rmse_cm}~cm on new simulated scans, against \R{old_15cm/all/rmse_cm}~cm for the 2024 release with its published settings and \R{old_5cm/all/rmse_cm}~cm with a finer grid. That finer grid finds \R{old_5cm/all/found} trunks to our \R{new_default/all/found}, among \R{old_5cm/all/false} false ones. The object checks cut the false trunks from \R{new_no_checks/all/false} to \R{new_default/all/false} at the cost of 16 real ones. Every entry has an interval, and every rejection has a reason that a person can review. Whether the accuracy carries over to real trunks must be shown with a tape measure, and the program includes the calibration for that.
 
 \section*{Code and Data}
 Code, documentation, the simulation and the results of the real drive are at \url{https://github.com/band72/lidar-historic-trees}. The script \set{paper/2026/experiments.py} makes the nine scans again and computes every number in Tables~\ref{tab:main} and~\ref{tab:ablation}. The 2024 release is commit \set{5bc642e} of the same history.
