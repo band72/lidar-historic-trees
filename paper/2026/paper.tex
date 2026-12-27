@@ -1,0 +1,289 @@
+\documentclass[conference]{IEEEtran}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb,booktabs,graphicx,microtype,xcolor}
+\usepackage[hidelinks]{hyperref}
+\input{numbers}
+\newcommand{\R}[1]{\ifcsname r:#1\endcsname\csname r:#1\endcsname\else\textcolor{red}{??\detokenize{#1}}\fi}
+% the 5 cm runs of the 2024 release take long; the paper leaves them out until all nine exist
+\newcommand{\fiverow}{}\newcommand{\fivetext}{}\newcommand{\fivemethod}{}
+\ifcsname r:old_5cm/all/found\endcsname
+  \renewcommand{\fiverow}{%
+    2024, 5 cm & All & \R{old_5cm/all/found}/\R{old_5cm/all/true} & \R{old_5cm/all/false} & \R{old_5cm/all/rmse_cm} & \R{old_5cm/all/bias_cm} & \R{old_5cm/all/median_abs_cm} \\}
+  \renewcommand{\fivetext}{ With the 5~cm grid its RMSE is \R{old_5cm/all/rmse_cm}~cm.}
+  \renewcommand{\fivemethod}{ Since its fit tolerance depends on the voxel size, we also run it at 5~cm.}
+\fi
+\newcommand{\set}[1]{\texttt{\small #1}}
+\newcommand{\pct}{\,\%}
+\graphicspath{{./}{../../docs/real_data/2022-03-08_drive/}{../../docs/real_data/2022-03-08_ouster_segment/}{../../simulation/}}
+
+\title{Is It a Trunk, and How Sure Are We?\\ Checked Tree Inventories from Mobile LiDAR}
+\author{\IEEEauthorblockN{[Author name]}\IEEEauthorblockA{[Affiliation]}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+A tree inventory made from mobile LiDAR scans is only useful if the objects in it are trees and if the user can tell a good diameter from a poor one. The open-source pipeline of Malladi et al.\ (ICRA 2024) segments trees by point density and fits a cylinder to every segment. It assumes that each segment is a tree, and it reports a diameter at breast height (DBH) without an uncertainty. We extend it in three ways. First, a robust fit of a leaning cylinder in a narrow band at breast height, with the height taken from the ground around the trunk, replaces the fit to the whole lower stem. Second, every DBH gets a confidence interval that allows for correlated points and for the part of the trunk the scanner did not see. Third, each fitted object must pass geometric checks that reject shrubs, walls, lamp posts and the posts of sheds, and each rejection states its reason. On nine simulated scans with \R{new_default/all/true} known trunks, none of which was used to develop the method, it finds \R{new_default/all/recall}\pct{} of the trunks with a DBH error (RMSE) of \R{new_default/all/rmse_cm}~cm. The 2024 release finds \R{old_15cm/all/recall}\pct{} with an error of \R{old_15cm/all/rmse_cm}~cm. On a real 11-minute drive, inspection of the results led to the checks themselves: most of the objects first measured were not trees. No tape measurements exist for that drive, so accuracy on real trunks remains to be shown.
+\end{abstract}
+
+\section{Introduction}
+
+Diameter at breast height, the trunk diameter 1.3~m above the ground, is the basic measurement of a forest inventory~\cite{liang2016isprs}. Mobile LiDAR on robots, vehicles and backpacks can scan many trunks quickly. Malladi et al.~\cite{malladi2024icra} showed that such scans can be turned into an inventory without training data: remove the ground, cluster the points by density, and fit a cylinder to each cluster. We call their published code the \emph{2024 release}.
+
+Two questions stand between that result and a list a forester or surveyor can use.
+
+\emph{Is it a trunk?} The 2024 pipeline was evaluated in forest plots, where most clusters are trees. A vehicle drives past sheds, fences, signs and hedges. A circle fits a shed post as well as a trunk, and it fits a dense shrub closely enough to give a plausible number. On our first real segment, 227 of 308 clusters received a DBH, and inspection showed that most were not trunks.
+
+\emph{How sure is the diameter?} A trunk seen from all sides and a narrow strip seen through a fence both yield one number. Without an uncertainty they look alike in the final table.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{preview.jpg}
+  \caption{The browser simulation. A rover and a drone scan a forest, a park or a city street with known trunks. The settings of the program are on the left, and the trunks found are on the right, with the true diameter of the selected one.}
+  \label{fig:sim}
+\end{figure}
+
+This paper describes a pipeline that answers both. It keeps the ground filter and the density clustering of the 2024 release and changes what follows. Our contributions are:
+\begin{enumerate}
+  \item a robust stem fit in a band at breast height, measured from the ground around the trunk, with a 95\pct{} interval for every DBH (Sec.~\ref{sec:fit} and~\ref{sec:ci});
+  \item checks that separate trunks from shrubs, walls and posts, with a stated reason for every rejection (Sec.~\ref{sec:checks});
+  \item a second look at rejected objects, which keeps hidden trees as clearly marked low-probability entries (Sec.~\ref{sec:second});
+  \item a comparison with the 2024 release on simulated scans with known trunks, and findings from a real drive (Sec.~\ref{sec:exp}).
+\end{enumerate}
+The system is open source and includes a web application, a command line, and the simulation in Fig.~\ref{fig:sim}.
+
+\section{Background}
+
+\subsection{Related work}
+Airborne methods look for tree tops, either in a rasterized canopy model~\cite{dalponte2016mee} or directly in the points~\cite{li2012pers}. They count crowns and rarely see trunks. From the ground, trunks are commonly measured by fitting circles or cylinders with RANSAC~\cite{fischler1981cacm} to terrestrial, handheld or vehicle scans~\cite{donager2021rs,proudman2022ras,heo2019lee}. Learned methods first label the stem points and then measure them~\cite{krisanski2021fsct}. This gives accurate diameters where the training data match the scan. We stay with geometry, as~\cite{malladi2024icra} does, because a geometric test can say why it rejected an object.
+
+\subsection{The 2024 pipeline}
+\label{sec:old}
+The 2024 release has four steps. The cloth simulation filter~\cite{zhang2016csf} finds the ground. Heights are computed above the interpolated ground, and points between 1 and 4~m are kept for the diameter. Quickshift++~\cite{jiang2018icml} finds dense cores in the plan view and assigns the remaining points in 3D. RANSAC and a least-squares refinement then fit one cylinder to all points of each cluster.
+
+In four labelled forest plots in Switzerland, it reached a mean panoptic quality of 0.688, against 0.497 for the best baseline. Its mean DBH error was 0.110~m (Table~II of~\cite{malladi2024icra}; the text there gives 11.8~cm), against 0.051~m for the learned method of Krisanski et al.~\cite{krisanski2021fsct}. The authors name the cause: the cylinder is fitted to everything in the cluster, including branches and undergrowth, and they propose separating the stem from the rest as future work.
+
+Three further limits matter outside a forest plot. A trunk tapers, so a cylinder over 1--4~m describes a height above 1.3~m. Every cluster with a valid cylinder is reported as a tree. The radius is limited to 0.40~m, so trunks above 80~cm are lost.
+
+\section{Method}
+
+\subsection{Ground and breast height}
+\label{sec:ground}
+We use the same cloth filter and add two corrections. The filter often labels the foot of a trunk as ground. This lifts the terrain under the tree, by about 0.4~m in our tests, and moves the measuring height up the stem. A refinement step removes such points.
+
+Points on the root flare still raise the terrain under a trunk by about 11~cm in simulation. Breast height is therefore taken from a ring 0.3 to 1~m outside the trunk surface. We fit a plane to its ground points by least absolute deviations and evaluate it at the trunk centre. If ground is seen on fewer than five of eight sides, the ring is widened to 1.5~m, and if that also fails the interpolated terrain is used.
+
+\subsection{Finding candidates}
+As in~\cite{malladi2024icra}, Quickshift++ clusters the slice from 1 to 4~m. Two additions correct its mistakes. A cluster with several separate stems at breast height is split, provided that each part also has points above or below the band. Two fits that describe the same stem are merged.
+
+\subsection{Stem fit}
+\label{sec:fit}
+Only points within 0.25~m of breast height are used. RANSAC on three-point circles gives a starting circle. We then estimate a leaning cylinder with parameters $\theta=(x_0,y_0,a,b,r)$, where $(x_0,y_0)$ is the axis position at breast height $z_0$ and the axis direction is $\mathbf{d}\propto(a,b,1)$. The residual of a point $\mathbf{p}_i$ is its signed distance to the surface,
+\begin{equation}
+  e_i(\theta)=\bigl\|(\mathbf{I}-\mathbf{d}\mathbf{d}^{\!\top})(\mathbf{p}_i-\mathbf{c})\bigr\|-r,\quad \mathbf{c}=(x_0,y_0,z_0)^{\!\top}.
+\end{equation}
+Levenberg--Marquardt minimizes $\sum_i\rho(e_i)$ with the Geman--McClure kernel $\rho$ at a scale of 3~cm, so branches and leaves inside the band lose their influence. The DBH is $2r$. The radius may reach 0.75~m.
+
+\subsection{Interval for the diameter}
+\label{sec:ci}
+A trunk can carry thousands of points in the band. Treated as independent, they would give an interval of a fraction of a millimetre. They are not independent: bark, scan lines and an uneven cross-section push neighbouring points the same way. We therefore divide the circumference into $G=12$ sectors and use a cluster-robust covariance~\cite{liang1986biometrika,cameron2015jhr},
+\begin{equation}
+  \boldsymbol{\Sigma}=\kappa\,\mathbf{A}^{-1}\Bigl(\sum_{g}\mathbf{s}_g\mathbf{s}_g^{\!\top}\Bigr)\mathbf{A}^{-1},\quad
+  \mathbf{s}_g=\sum_{i\in g}w_ie_i\mathbf{J}_i^{\!\top},
+\end{equation}
+where $\mathbf{J}_i$ is the derivative of $e_i$, $w_i$ its robust weight, $\mathbf{A}=\sum_i w_i\mathbf{J}_i^{\!\top}\mathbf{J}_i$, and $\kappa$ the usual small-sample factor. The statistical part of the interval uses a Student~$t$ quantile with one degree of freedom less than the number of occupied sectors.
+
+Two errors cannot be seen in the residuals. A systematic term $\sigma_m$ (default 0.5~cm) covers taper, segmentation and shape. A second term covers the side that was not scanned:
+\begin{equation}
+  \sigma_v = 3\,\sigma_o\,(1-c)\,\mathrm{DBH},
+  \label{eq:view}
+\end{equation}
+where $c$ is the share of the circumference seen and $\sigma_o=0.03$ is the assumed out-of-roundness. Both are added in quadrature. The factor 3 was chosen on simulated oval stems, so~\eqref{eq:view} is an assumption about shape, not a measurement. When trees have been taped, a calibration command matches them to the scan, reports the bias and the share of intervals that hold, and proposes $\sigma_m$ and a constant correction of at most 2~cm.
+
+\subsection{Trunks that are partly seen}
+The share $c$ counts only gaps wider than those that randomly placed points would leave, so a sparse trunk seen all round is not mistaken for a one-sided one. Three cases follow:
+\begin{itemize}
+  \item $c\geq 0.4$: the trunk is measured, and below 0.6 a note says that the interval was widened.
+  \item $0.25\leq c<0.4$: it is measured and flagged as a warning.
+  \item $c<0.25$: a strip this narrow fits a 20~cm circle and a 1~m circle equally well. The tree is kept with the visible width as a \emph{lower bound} of its DBH.
+\end{itemize}
+Optionally, the band is widened in steps up to $\pm0.75$~m until more of the trunk has been seen, with a taper term so that the result still refers to breast height. In simulation with 3\pct{} oval stems, this reduced the RMSE from 1.64 to 1.07~cm.
+
+\subsection{Is it a trunk?}
+\label{sec:checks}
+
+\begin{table}[t]
+  \caption{Checks that a fitted object must pass, with default limits}
+  \label{tab:checks}
+  \centering\footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{@{}p{0.23\columnwidth}p{0.70\columnwidth}@{}}
+    \toprule
+    Rejects & Test \\
+    \midrule
+    Shrubs, foliage & At least 50\pct{} of the points between 1~m and the crown base (at most 2.5~m) lie on the fitted surface, and at most 20\pct{} of breast-height points lie inside 60\pct{} of the radius \\
+    Stumps, broken shafts & At least 80\pct{} of the 10~cm slices carry trunk surface, and the object reaches 1~m above breast height \\
+    Sparse scatter & At least 600 points per m\textsuperscript{2} of seen surface \\
+    Walls & Seen over less than half the circumference, with a flat vertical face at least 1.1~m long through the surface \\
+    Roof posts & At least 20\pct{} of the layer above the post lies within 3~cm of one plane that spans at least 30\pct{} of the area within 1.5~m \\
+    Lamp and sign posts & A bare shaft under 20~cm that ends abruptly, although the scanner saw points higher up around it \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+A good circle does not prove a trunk. Table~\ref{tab:checks} lists the checks. They use three facts. A scanned trunk is a hollow, continuous shell, whereas foliage fills its circle. A crown is ragged, whereas a roof is one smooth plane. A trunk fades out in its crown, whereas a lamp post simply ends.
+
+The roof check needs care in detail. A few centimetres of roughness in the interpolated terrain, subtracted from every point, hide a flat roof. The plane is therefore fitted to raw elevations. On the test drive, 28--60\pct{} of the layer above a post lay on one plane, against 8--12\pct{} for trees.
+
+Some objects cannot be decided from a vehicle. A thick bare column can be a pole, a dead snag, or a tall pine whose crown is above the scanner's view. These are flagged for a person and not rejected.
+
+\subsection{A second look at rejected objects}
+\label{sec:second}
+Strict checks lose real trees, so rejected objects are examined again.
+
+\emph{Large sparse trunks.} A review of 1,016 rejected clusters from two real maps showed large, plainly visible trunks that failed only on point density. A trunk of 30~cm or more that is hollow, unbroken and seen over at least 45\pct{} of its circumference is now kept as a warning.
+
+\emph{Limb removal.} Low limbs can spoil a fit. An optional step simulates rain: a drop placed on each point runs to the steepest lower neighbour. On a trunk it runs nearly straight down, and on a limb it runs sideways. Points whose path is flatter than a set angle (default 65\textdegree) are removed, and the rest are fitted again under all checks. Gains are small. On a backpack map it recovered two plausible trees from 724 retried clusters. It is off by default and never touches a tree that already fits.
+
+\emph{Hidden trunks.} When no trunk can be measured but the object leads up into a crown, a tree probably stands there. It is kept with the status \emph{canopy}. Its DBH is estimated from height $H$ and crown diameter $C$ (in metres) with the global equation of Jucker et al.~\cite{jucker2017gcb},
+\begin{equation}
+  D\,[\mathrm{cm}] = 0.557\,(H\,C)^{0.809}.
+\end{equation}
+For a single tree the true value may be 0.4 to 2.4 times this estimate. It is reported with that range and never enters DBH totals, basal area or calibration.
+
+\section{From Scan to Map}
+\label{sec:system}
+
+\emph{Large clouds} are processed in overlapping tiles. The file is read once and split on disk, and a tree belongs to the tile that contains its centre. On a cloud of 11 million points and 36 tiles, reading took 4.3~s instead of 20.5~s for one pass per tile.
+
+\emph{Drives} are registered in segments with KISS-ICP~\cite{vizzo2023ral}, aligned to GNSS and merged. GNSS under trees can be off by metres. Two segments that share at least five trees with matching diameters are therefore shifted onto each other before duplicates are removed.
+
+\emph{Airborne scans} rarely contain trunks. A separate, experimental mode lists crown candidates and tries stem fits on their own. If nearly all fitted ``trunks'' have warnings and their median DBH exceeds 1~m, the program states that it has measured crowns.
+
+\emph{Review.} In the web application a person can exclude an object or restore a rejected one. The decision is stored by position and applied again in later runs. Results are written as tables, CAD drawings, GIS files and labelled point clouds, together with all settings used.
+
+\emph{Simulation.} The browser simulation contains a port of the detector, and tests compare the two on the same clouds. A user can tune the settings where the true trunks are known and load them into the program as a profile.
+
+\section{Experiments}
+\label{sec:exp}
+
+\subsection{Simulated scans with known trunks}
+
+\emph{Data.} The simulator traces every laser pulse against trunks, limbs, leaf cards, ground and street objects. A rover carries a 64-beam scanner 1.45~m above the ground (28,000 pulses/s, 0.8~cm range noise, 1~cm position drift), and a drone flies 36~m above the ground (14,000 pulses/s, up to three returns). A site measures $64\times64$~m. The \emph{forest} has 115 trees in five species, the \emph{park} 38, and the \emph{city} up to 34 along streets with lamps, signs, cars and house walls. We made three random layouts of each, with \R{new_default/all/true} trunks in total. These layouts were made for this paper. Earlier layouts from the same simulator were used to develop the post and wall checks and to choose the presets below.
+
+\emph{Methods.} The 2024 release runs with its published settings, which include a 15~cm voxel grid.\fivemethod{} Our program runs with its defaults. An output counts as found when it is within 0.6~m of a true trunk, one to one. All other outputs with a DBH count as false.
+
+\begin{table}[t]
+  \caption{Nine simulated scans, \R{new_default/all/true} true trunks. DBH errors are over the trunks each method found.}
+  \label{tab:main}
+  \centering\footnotesize
+  \setlength{\tabcolsep}{4.2pt}
+  \begin{tabular}{@{}llrrrrr@{}}
+    \toprule
+    & & & & RMSE & Bias & Median \\
+    Method & Area & Found & False & (cm) & (cm) & $|$err.$|$ (cm) \\
+    \midrule
+    2024, 15 cm & Forest & \R{old_15cm/forest/found}/\R{old_15cm/forest/true} & \R{old_15cm/forest/false} & \R{old_15cm/forest/rmse_cm} & \R{old_15cm/forest/bias_cm} & \R{old_15cm/forest/median_abs_cm} \\
+    & Park & \R{old_15cm/park/found}/\R{old_15cm/park/true} & \R{old_15cm/park/false} & \R{old_15cm/park/rmse_cm} & \R{old_15cm/park/bias_cm} & \R{old_15cm/park/median_abs_cm} \\
+    & City & \R{old_15cm/city/found}/\R{old_15cm/city/true} & \R{old_15cm/city/false} & \R{old_15cm/city/rmse_cm} & \R{old_15cm/city/bias_cm} & \R{old_15cm/city/median_abs_cm} \\
+    \fiverow
+    \midrule
+    This work & Forest & \R{new_default/forest/found}/\R{new_default/forest/true} & \R{new_default/forest/false} & \R{new_default/forest/rmse_cm} & \R{new_default/forest/bias_cm} & \R{new_default/forest/median_abs_cm} \\
+    & Park & \R{new_default/park/found}/\R{new_default/park/true} & \R{new_default/park/false} & \R{new_default/park/rmse_cm} & \R{new_default/park/bias_cm} & \R{new_default/park/median_abs_cm} \\
+    & City & \R{new_default/city/found}/\R{new_default/city/true} & \R{new_default/city/false} & \R{new_default/city/rmse_cm} & \R{new_default/city/bias_cm} & \R{new_default/city/median_abs_cm} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\emph{Results.} Table~\ref{tab:main} and Fig.~\ref{fig:dbh} compare the two. Our program finds \R{new_default/all/found} of \R{new_default/all/true} trunks and reports \R{new_default/all/false} false ones. The 2024 release finds \R{old_15cm/all/found} and reports \R{old_15cm/all/false}. Its diameters have a bias of \R{old_15cm/all/bias_cm}~cm. Too small a value is expected for a cylinder fitted to a tapering stem between 1 and 4~m.\fivetext{} This comparison favours our program in one respect: we developed it on scans from the same simulator, while the 2024 release was tuned for real forest plots.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{fig_dbh.pdf}
+  \caption{DBH on the nine simulated scans, for the trunks each program found. Left: estimate against true value. Right: share of those trunks with an error up to the value on the axis (log scale).}
+  \label{fig:dbh}
+\end{figure}
+
+\subsection{What each part contributes}
+
+Table~\ref{tab:ablation} switches parts off. Without the checks, the program finds \R{new_no_checks/all/found} trunks, 16 more, but reports \R{new_no_checks/all/false} false ones instead of \R{new_default/all/false}. The diameters of the true trunks hardly change. The checks thus decide which objects are listed and do not affect how well a trunk is measured.
+
+Measuring breast height from the interpolated terrain instead of the ring shifts the mean DBH error from \R{new_default/all/bias_cm} to \R{new_no_ring/all/bias_cm}~cm, and the share of intervals that hold falls from \R{new_default/all/ci_coverage} to \R{new_no_ring/all/ci_coverage}\pct{}.
+
+\begin{table}[t]
+  \caption{Parts switched off, and presets per area (all nine scans)}
+  \label{tab:ablation}
+  \centering\footnotesize
+  \setlength{\tabcolsep}{4.5pt}
+  \begin{tabular}{@{}lrrrrr@{}}
+    \toprule
+    & & & RMSE & Bias & 95\pct{} intervals \\
+    Settings & Found & False & (cm) & (cm) & that hold (\%) \\
+    \midrule
+    Default & \R{new_default/all/found} & \R{new_default/all/false} & \R{new_default/all/rmse_cm} & \R{new_default/all/bias_cm} & \R{new_default/all/ci_coverage} \\
+    No object checks & \R{new_no_checks/all/found} & \R{new_no_checks/all/false} & \R{new_no_checks/all/rmse_cm} & \R{new_no_checks/all/bias_cm} & \R{new_no_checks/all/ci_coverage} \\
+    No ground ring & \R{new_no_ring/all/found} & \R{new_no_ring/all/false} & \R{new_no_ring/all/rmse_cm} & \R{new_no_ring/all/bias_cm} & \R{new_no_ring/all/ci_coverage} \\
+    Preset per area & \R{new_preset/all/found} & \R{new_preset/all/false} & \R{new_preset/all/rmse_cm} & \R{new_preset/all/bias_cm} & \R{new_preset/all/ci_coverage} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+The simulation offers a preset for each area, chosen on earlier layouts: looser density limits in the forest, the defaults in the park, and stricter checks in the city. On the new layouts the effect is small. In the forest it finds \R{new_preset/forest/found} trunks instead of \R{new_default/forest/found} but adds \R{new_preset/forest/false} false ones. In the city it halves the false trunks from \R{new_default/city/false} to \R{new_preset/city/false}.
+
+\emph{Missed trunks.} The default run misses 20 trunks, 18 of them in the forest. It lists 28 objects as \emph{canopy}, and 5 of these stand within 1~m of a missed trunk. The others mark no missed trunk, so these entries are places to look at and not trees to count.
+
+\subsection{Do the intervals hold?}
+
+Nominally, 95\pct{} of the intervals should contain the true DBH. In the simulation \R{new_default/all/ci_coverage}\pct{} do, with a median half-width of \R{new_default/all/ci_half_width_cm}~cm. They fall short most in the park (\R{new_default/park/ci_coverage}\pct). Trunks seen over less than 80\pct{} of their circumference had wider intervals, and 103 of 104 held. For trunks seen over 95\pct{} or more, 91\pct{} held. The allowance for the unseen side is thus generous on these round trunks, while the 0.5~cm systematic term is slightly too small for well-seen ones.
+
+\subsection{A real drive}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{fig_drive.pdf}
+  \caption{The merged map of the real drive: 260 trees from six segments. North points to the right.}
+  \label{fig:drive}
+\end{figure*}
+
+\emph{Data.} A vehicle with a 64-beam Ouster LiDAR drove 2.2~km along farm roads in north Florida in 11.4~minutes. The bag has no usable poses. We registered six segments with KISS-ICP and aligned them to standalone GNSS, which is good to about 1~m. This run used an earlier version of the program (0.1.7), before the lamp-post and wall checks and the ground ring were added.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth,trim=20 505 5 42,clip]{shed_row_side_view.png}
+  \caption{A row of 16 evenly spaced ``trees'' with low, flat crowns (side view, axes in metres). It is an open shed. The roof check was added because of it.}
+  \label{fig:shed}
+\end{figure}
+
+\emph{What inspection changed.} On the first 2-minute segment, 227 of 308 clusters received a DBH before any object check. Checks on the trunk surface and object height left 53. A row of 16 evenly spaced objects under a flat layer looked like planted trees with low crowns (Fig.~\ref{fig:shed}), until the site owner confirmed that it is a shed. With carports and porches, 36 of the 53 were posts. The roof check, with a more stable plane search, left 8 trees on this segment.
+
+\emph{The whole drive} gave 299 records. Of these, 39 repeated a tree already seen in another segment, which leaves the 260 trees of Fig.~\ref{fig:drive}. Before the segments were shifted onto their shared trees, the two views of a tree lay 1.9 to 2.6~m apart in the segments with the weakest GNSS. Afterwards, 33 of the 39 pairs lay within 0.36~m.
+
+These are checks of plausibility. No trunk on this site has been taped, so we make no claim about DBH accuracy or about the share of real trees found.
+
+\section{Limitations}
+
+\emph{Accuracy is shown only in simulation.} Simulated trunks are round, with a rough bark of about 1\pct{} of the diameter. Real trunks can be oval, fluted or buttressed, and real registration error is larger. The errors in Table~\ref{tab:main} are best read as a lower limit for well-seen trunks. Taped trees on several sites and with several scanners are the next step.
+
+\emph{No comparison on the plots of~\cite{malladi2024icra}.} We did not rerun their labelled plots, so our figures cannot be set against their panoptic quality or their DBH error on real trees.
+
+\emph{Limits were set on few data.} The checks were developed on one drive, a backpack map and simulated scans. The limb-removal rule and the limits for sparse trunks were chosen after looking at the maps they were tested on.
+
+\emph{Small variation between runs.} With more than one thread, the ground filter labels a few points differently from run to run. In a segment of 44 million points this moved up to three borderline trees. All simulated results here use one thread.
+
+\emph{Hidden trunks stay hidden.} Where a low crown blocks the view, no filter can recover the trunk. Scanning from a second side helps more than any setting.
+
+\section{Conclusion}
+
+We extended a density-based tree segmentation into an inventory that checks its own entries. A robust fit at a corrected breast height gave a DBH error of \R{new_default/all/rmse_cm}~cm on new simulated scans, against \R{old_15cm/all/rmse_cm}~cm for the 2024 release. The object checks cut the false trunks from \R{new_no_checks/all/false} to \R{new_default/all/false} at the cost of 16 real ones. Every entry has an interval, and every rejection has a reason that a person can review. Whether the accuracy carries over to real trunks must be shown with a tape measure, and the program includes the calibration for that.
+
+\section*{Code and Data}
+Code, documentation, the simulation and the results of the real drive are at \url{https://github.com/band72/lidar-historic-trees}. The script \set{paper/2026/experiments.py} makes the nine scans again and computes every number in Tables~\ref{tab:main} and~\ref{tab:ablation}. The 2024 release is commit \set{5bc642e} of the same history.
+
+\section*{Acknowledgments}
+This work builds on the open-source code of Malladi et al.~\cite{malladi2024icra}. The text and the experiment scripts were drafted with Claude, an AI assistant by Anthropic.
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+\end{document}
