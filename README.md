@@ -81,6 +81,26 @@ Open `results/trees.csv` in a spreadsheet, or `results/trees.dxf` in a CAD progr
 
 **What has been checked.** The tree checks and the defaults were developed on one real vehicle drive in north Florida (11 minutes, six segments) and on synthetic and simulated scans with known diameters. **There are no tape measurements of real trees yet**, so the accuracy on real trunks is not established: measure some trees by hand and use [calibration](docs/calibration.md) before relying on the DBH values. The airborne mode is experimental.
 
+## Data
+
+**Tree detection compared with the original 2024 program**, on nine simulated scans with 539 known trunks:
+
+| Area | Found, 2024 | Found, now | False, 2024 | False, now |
+|---|---|---|---|---|
+| Forest (345 trunks) | 266 (77 %) | **327 (95 %)** | 30 | **0** |
+| Park (114) | 99 (87 %) | **113 (99 %)** | 63 | **2** |
+| City (80) | 69 (86 %) | **79 (99 %)** | 35 | **6** |
+| **All (539)** | 434 (81 %) | **519 (96 %)** | 128 | **8** |
+
+- **Diameter error (RMSE):** 0.64 cm, down from 5.56 cm.
+- **Confidence intervals:** the 95 % interval held the true diameter for 93 % of the trunks found. The 2024 program gives no interval.
+- **Object checks:** without the checks for shrubs, walls and posts, this program would list 331 false trunks instead of 8, and find 16 more real ones.
+- **Still weak:** 18 of the 20 missed trunks are in the forest.
+
+These are simulated scans, not field measurements. None of the nine was used to develop the program, but they come from the simulator it was developed on. Real trunks will have larger errors.
+
+Method and details: [paper (PDF)](paper/2026/paper.pdf). To repeat the test: [experiments.py](paper/2026/experiments.py). Results from a real drive: [real-data findings](docs/real_data/README.md).
+
 ## Tune the settings in a simulation
 
 <img src="simulation/preview.jpg" width="800" alt="The simulation: a drone scans a forest canopy; settings on the left, the trunks found on the right"/>
