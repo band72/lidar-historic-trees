@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, "feature/**"]
+    branches: [main]  # branches are tested by their pull request, not twice
   pull_request:
 
 permissions:

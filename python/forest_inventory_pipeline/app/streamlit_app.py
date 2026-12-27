@@ -1861,6 +1861,7 @@ def main():
                         except Exception as exc:
                             seg["stem_records"] = []
                             seg["stem_error"] = str(exc)
+                            logger.exception(f"airborne stem pass failed: {exc}")
                     source_text = "; ".join(cloud.sources)
                     n_points = len(cloud.xyz)
                 seg.update(

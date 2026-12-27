@@ -56,6 +56,19 @@ Known differences:
 The scanner traces every pulse against the trunks, branches, leaf cards, ground and street objects. The true
 diameter is read from the same trunk shape 1.3 m above the ground at its foot.
 
+## A simulated scan with known trunks
+
+```bash
+python simulation/build.py --export-cloud park.npy --area park
+fip inventory park.npy -o park_out
+fip calibrate park_out/trees.csv park_truth.csv
+```
+
+This scans an area with the page's own world and scanner, without a browser (it needs Node.js), and writes the
+points (`.npy`, `.las` or `.laz`, in metres) and `park_truth.csv` with the true position and diameter of every trunk.
+`--set trees=40` changes a scene or scanner setting, by its name in `src/main.js`. The same settings give the same
+file. Use it to test the program, not to calibrate a real scanner: only taped trees can do that.
+
 ## Changing it
 
 Edit the files in `src/`, then rebuild the single page:
