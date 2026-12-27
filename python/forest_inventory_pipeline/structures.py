@@ -69,6 +69,30 @@ class PostCheck:
         )
 
 
+#: ``OverheadIndex.shaft``: the stretch looked at, from and to this far above breast height (m)
+SHAFT_FROM, SHAFT_TO = 0.3, 1.7
+#: ``OverheadIndex.goes_through``: the same above a flat layer
+THROUGH_FROM, THROUGH_TO = 0.3, 1.3
+
+
+@dataclass(frozen=True)
+class ShaftCheck:
+    """
+    How the circle fitted at breast height goes on above it, in the whole scan rather than in
+    the points the clustering gave the tree (see ``OverheadIndex.shaft``).
+
+    On nine simulated scans with known trunks, trees had ``unbroken`` 0.71-1 and ``clean`` 0.70-1
+    (1st percentile 0.84). Bins, stumps and shrubs had ``unbroken`` under 0.45.
+    """
+
+    unbroken: float  # share of 20 cm slices with at least 4 points on the surface
+    clean: float  # surface points, as a share of those and the points up to 14 cm from it
+    inside: float  # points well inside the circle per surface point: a trunk is hollow
+
+    def is_trunk(self) -> bool:
+        return self.unbroken >= 0.8 and self.clean >= 0.75 and self.inside <= 0.1
+
+
 class OverheadIndex:
     """Height-normalized points between ``z_min`` and ``z_max``, thinned, indexed in XY."""
 
@@ -184,6 +208,60 @@ class OverheadIndex:
         col, crown = d < r + 0.3, d >= r + 0.5
         top = float(np.percentile(q[col, 2], 99)) if col.sum() >= 20 else nan
         return top, float(crown.sum() / max(1, crown.sum() + col.sum()))
+
+    def shaft(
+        self, x: float, y: float, axis: tuple[float, float, float], radius: float, height: float,
+        low: float = SHAFT_FROM, high: float = SHAFT_TO, search: bool = False,
+    ) -> ShaftCheck | None:
+        """
+        Follow a stem fitted at ``height`` (breast height) up along its ``axis``, from ``low`` to
+        ``high`` above it. None when nothing is seen there.
+
+        :param search: look up to 15 cm beside the axis and for a trunk up to 8 cm thinner: far
+            above breast height the fitted lean and the taper no longer tell where it is.
+        """
+        if self.tree is None or axis[2] <= 0:
+            return None
+        lean = np.array([axis[0], axis[1]]) / axis[2]
+        reach = radius + 0.4 + float(np.hypot(*lean)) * high
+        q = self.points[np.asarray(self.tree.query_ball_point([x, y], reach), dtype=np.int64)]
+        up = q[:, 2] - height
+        zone = (up >= low) & (up < high)
+        q, up = q[zone], up[zone]
+        dx, dy = q[:, 0] - x - lean[0] * up, q[:, 1] - y - lean[1] * up
+        off = np.hypot(dx, dy) - radius
+        if search:
+            steps = np.arange(-5, 6) * 0.03
+            tries = (
+                np.hypot(dx - sx, dy - sy) - max(radius - thinner, 0.03)
+                for thinner in (0.0, 0.02, 0.04) for sx in steps for sy in steps
+            )
+            off = max(tries, key=lambda e: int(np.sum(np.abs(e) < 0.04)))
+        on = np.abs(off) < 0.04
+        if not on.any():
+            return None
+        n_slices = int(round((high - low) / 0.2))
+        counts = np.histogram(up[on], bins=np.linspace(low, high, n_slices + 1))[0]
+        beside = np.sum((off >= 0.04) & (off < 0.14))
+        return ShaftCheck(
+            unbroken=float(np.mean(counts >= 4)),
+            clean=float(on.sum() / (on.sum() + beside)),
+            inside=float(np.sum(off < -max(0.04, 0.4 * radius)) / on.sum()),
+        )
+
+    def goes_through(
+        self, x: float, y: float, axis: tuple[float, float, float], radius: float, height: float,
+        layer: float,
+    ) -> bool:
+        """
+        Whether a stem goes on above a flat ``layer`` (m above ground): a post ends at its roof,
+        a trunk does not. The lower branches of a dense tree can lie flat enough for a roof.
+        """
+        low = layer - height + THROUGH_FROM
+        shaft = self.shaft(
+            x, y, axis, radius, height, low, low + THROUGH_TO - THROUGH_FROM, search=True
+        )
+        return shaft is not None and shaft.is_trunk()
 
     def bare_post(self, x: float, y: float, radius: float) -> PostCheck | None:
         """

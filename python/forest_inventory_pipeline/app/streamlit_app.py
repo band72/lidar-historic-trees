@@ -531,6 +531,15 @@ def sidebar_fit(mode: str = "stem_inventory") -> FitParams | None:
             help="Objects seen from one side with a flat vertical plane of 1.1 m or more "
             "through their surface.",
         )
+        follow = st.toggle(
+            "Second look at rejected trunks",
+            key="f_follow",
+            disabled=not trunk_check,
+            help="A rejected object is kept, as a warning, when its trunk goes on above breast "
+            "height as a clean, hollow shaft up to a crown: a trunk in a shrub, one with few "
+            "points, or one under flat branches that look like a roof. Trees that already fit "
+            "do not change.",
+        )
         ring = st.toggle(
             "Breast height from the ground around the trunk",
             key="f_ring",
@@ -693,6 +702,7 @@ def sidebar_fit(mode: str = "stem_inventory") -> FitParams | None:
         min_arc_coverage=cov,
         ovality_sd=ovality / 100,
         complete_partial_stems=complete,
+        follow_shaft=follow,
         rain_retry=rain_retry,
         canopy_fallback=canopy_fallback,
         rain_cutoff_deg=float(rain_cut),
@@ -1530,7 +1540,7 @@ def main():
             "message",
         ]
         cols += [c for c in df.columns if c.startswith("basal_area")] + [
-            c for c in ("rain_filtered", "true_dbh_d", "covered") if c in df
+            c for c in ("shaft_followed", "rain_filtered", "true_dbh_d", "covered") if c in df
         ]
         st.dataframe(
             shown[cols],
